@@ -131,6 +131,8 @@ $real_by_detail = []; // [id_detail_budget => [ list of realizations ]]
 $bkm_kategori_reals = []; // BKM kategori pencairan / penerimaan (id_detail_budget = 0 / bkm_kategori terisi)
 $non_budget_bkk_reals = []; // BKK Di Luar Anggaran (id_detail_budget = 0)
 $bkm_anggaran_besar_total = 0.0;
+$bkm_non_budget_total = 0.0;
+$bkm_non_budget_refs = [];
 $bkm_any_total = 0.0;
 
 $all_real_q = mysqli_query($conn, "
@@ -155,6 +157,15 @@ if ($all_real_q) {
                 $bkm_any_total += $amt_bkm_kat;
                 if (in_array($rl['bkm_kategori'], ['Anggaran Kas Besar', 'Anggaran Besar'], true)) {
                     $bkm_anggaran_besar_total += $amt_bkm_kat;
+                } elseif ($rl['bkm_kategori'] === 'Non Budget') {
+                    $bkm_non_budget_total += $amt_bkm_kat;
+                    if (!empty($rl['no_ppx_ref'])) {
+                        $bkm_non_budget_refs[] = [
+                            'no_ppx'  => (string)$rl['no_ppx_ref'],
+                            'nominal' => $amt_bkm_kat,
+                            'ket'     => (string)($rl['keperluan'] ?: $rl['catatan'] ?: ''),
+                        ];
+                    }
                 }
             }
         } elseif (($rl['jenis_transaksi'] ?? 'BKK') === 'BKK' && (int)$rl['id_detail_budget'] === 0) {
@@ -218,18 +229,17 @@ foreach ($items as $it) {
     }
 }
 
-// Ikut hitung BKK Di Luar Anggaran (Non-Budget) dalam ringkasan kas berjalan
+// Ringkasan BKK Di Luar Anggaran (Non-Budget) dipisah dari pagu anggaran bulanan rencana
+// agar tidak memicu Over Budget palsu pada pagu bulanan bila dibiayai BKM Non Budget
 $non_budget_approved_total = 0.0;
 $non_budget_pending_total  = 0.0;
 foreach ($non_budget_bkk_reals as $nbr) {
     if (($nbr['delete_status'] ?? 'None') === 'Approved') continue;
     $nb_nom = (float)$nbr['nominal_realisasi'];
     if ($nbr['status'] === 'Disetujui') {
-        $total_approved_budget     += $nb_nom;
         $non_budget_approved_total += $nb_nom;
     } elseif ($nbr['status'] === 'Menunggu Approval') {
         $total_pending_budget     += $nb_nom;
-        $total_pending_bkk_budget += $nb_nom;
         $non_budget_pending_total += $nb_nom;
     }
 }
@@ -280,6 +290,9 @@ function render_realisasi_tx_row(array $rl, int $r_no, int $id_budget, bool $isO
             <span class="font-weight-bold text-dark font-monospace" style="font-size:12px;"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></span>
             <?php if ($show_nb_cat): ?>
                 <div class="mt-1"><span class="badge badge-light border text-dark"><?= htmlspecialchars($rl['nb_category_name'] ?: ($rl['category_name'] ?: 'Non-Budget')) ?></span></div>
+                <?php if (!empty($rl['no_ppx_ref'])): ?>
+                    <div class="mt-1"><span class="badge badge-light border text-primary font-monospace" style="font-size:10px;">Ref PPX: <?= htmlspecialchars($rl['no_ppx_ref']) ?></span></div>
+                <?php endif; ?>
             <?php endif; ?>
         </td>
         <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
@@ -751,6 +764,9 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                                         <?php if ($total_kembali_budget > 0): ?>
                                             <span class="d-block text-muted font-weight-normal" style="font-size:10.5px;">(BKK: <?= number_format($total_approved_budget, 0, ',', '.') ?> &minus; BKM: <?= number_format($total_kembali_budget, 0, ',', '.') ?>)</span>
                                         <?php endif; ?>
+                                        <?php if ($non_budget_approved_total > 0 || $bkm_non_budget_total > 0): ?>
+                                            <span class="d-block text-warning font-weight-bold" style="font-size:10.5px;">+ Non-Budget BKK: Rp <?= number_format($non_budget_approved_total, 0, ',', '.') ?></span>
+                                        <?php endif; ?>
                                     </div>
                                 </div>
                                 <div class="sc-icon" style="color:<?= $total_over_budget ? '#dc2626' : '#059669' ?>;">
@@ -1045,7 +1061,12 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                     <span style="color:#92400e; font-weight:700;">
                         <i class="fas fa-bolt mr-2 text-warning"></i>Realisasi Di Luar Anggaran (Non-Budget BKK)
                     </span>
-                    <div class="d-flex align-items-center" style="gap:8px;">
+                    <div class="d-flex align-items-center flex-wrap" style="gap:8px;">
+                        <?php if ($bkm_non_budget_total > 0): ?>
+                        <span class="badge badge-success px-3 py-1 font-weight-bold" style="font-size:12px;">
+                            Dana Masuk BKM Non Budget: Rp <?= number_format($bkm_non_budget_total, 0, ',', '.') ?>
+                        </span>
+                        <?php endif; ?>
                         <?php if ($non_budget_approved_total > 0): ?>
                         <span class="badge badge-warning text-dark px-3 py-1 font-weight-bold" style="font-size:12px;">
                             Disetujui: Rp <?= number_format($non_budget_approved_total, 0, ',', '.') ?>
@@ -1347,6 +1368,7 @@ const NON_BUDGET_CATEGORIES = <?= json_encode(array_map(function($c) {
 }, $nb_categories), JSON_UNESCAPED_UNICODE) ?>;
 
 const APPROVED_PPX_NON_BUDGET = <?= json_encode($approved_ppx_non_budget, JSON_UNESCAPED_UNICODE) ?>;
+const BKM_NON_BUDGET_REFS = <?= json_encode($bkm_non_budget_refs, JSON_UNESCAPED_UNICODE) ?>;
 
 let currentJenis = 'BKK';
 let kasHasExistingBukti = false;
@@ -1358,7 +1380,7 @@ const BKM_BESAR_NOW = <?= json_encode((float)$bkm_anggaran_besar_total) ?>;
 function switchKasTab(jenis, preserveRows) {
     if (jenis === 'BKK' && !CAN_INPUT_BKK) {
         if (!preserveRows) {
-            showAlert('Silakan masukkan BKM Anggaran Kas Besar beserta bukti terlebih dahulu sebelum melakukan realisasi (BKK).', 'warning');
+            showAlert('Silakan masukkan BKM penerimaan kas (Anggaran Kas Besar / Kas Kecil GA / Non Budget) beserta bukti terlebih dahulu sebelum melakukan realisasi (BKK).', 'warning');
         }
         jenis = 'BKM';
     }
@@ -1478,6 +1500,8 @@ function openKasModal(jenis, presetItemId) {
     });
     document.getElementById('tbodyKasRincian').innerHTML = '';
     document.getElementById('kasTanggal').value = '<?= date('Y-m-d') ?>';
+    const inpKepReset = document.getElementById('kasKeperluan');
+    if (inpKepReset) inpKepReset.removeAttribute('data-autofill-ppx');
 
     const targetJenis = (!CAN_INPUT_BKK && (!jenis || jenis === 'BKK')) ? 'BKM' : (jenis || 'BKK');
     switchKasTab(targetJenis, true);
@@ -1632,7 +1656,19 @@ function addKasRow(selectedId, keteranganVal, jumlahVal, selectedNbCatId, select
         const nsel = (selectedNbCatId && String(nc.id) === String(selectedNbCatId)) ? 'selected' : '';
         nbCatHtml += `<option value="${nc.id}" ${nsel}>${escHtmlKas(nc.name)}</option>`;
     });
-    nbCatHtml += '</select></div>';
+    nbCatHtml += '</select>';
+    if (BKM_NON_BUDGET_REFS.length > 0) {
+        nbCatHtml += '<select name="no_ppx_ref_bkk[]" class="form-control form-control-sm mt-1 select-nb-ppx">';
+        nbCatHtml += '<option value="">-- Referensi BKM / PPX Non-Budget (opsional) --</option>';
+        BKM_NON_BUDGET_REFS.forEach((br, brIdx) => {
+            const bsel = (selectedPpxRef && br.no_ppx === selectedPpxRef) || (!selectedPpxRef && BKM_NON_BUDGET_REFS.length === 1 && brIdx === 0) ? 'selected' : '';
+            nbCatHtml += `<option value="${escHtmlKas(br.no_ppx)}" ${bsel}>[${escHtmlKas(br.no_ppx)}] BKM Rp ${formatRupiah(Math.round(br.nominal))}</option>`;
+        });
+        nbCatHtml += '</select>';
+    } else {
+        nbCatHtml += '<input type="hidden" name="no_ppx_ref_bkk[]" value="">';
+    }
+    nbCatHtml += '</div>';
 
     tr.innerHTML = `
         <td style="min-width: 260px;">
@@ -1697,6 +1733,7 @@ function updateAkunInfo($sel) {
 
     $nbWrap.hide();
     $nbSel.prop('required', false).val('');
+    $td.find('.select-nb-ppx').val('');
 
     const it = budgetItems.find(b => b.id == id);
     if (!it) {

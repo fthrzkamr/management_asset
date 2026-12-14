@@ -139,6 +139,28 @@ $uang_muka = (float)$ppx_data['uang_muka'];
 // Sisa uang muka = Uang Muka - Pengeluaran (BKK) + Pengembalian (BKM)
 $sisa_uang_muka = $uang_muka - $total_bkk + $total_bkm;
 
+// Cek apakah PPX ini sudah masuk ke BKM Non Budget di Realisasi Kas Bulanan (ppx_realisasi_detail2)
+$linked_monthly_bkm = null;
+$stmt_lbkm = mysqli_prepare($conn, "
+    SELECT rd.id_budget, rd.no_realisasi, mb.budget_name
+    FROM ppx_realisasi_detail2 rd
+    JOIN ppx_monthly_budget mb ON rd.id_budget = mb.id_budget
+    WHERE rd.no_ppx_ref = ?
+      AND rd.bkm_kategori = 'Non Budget'
+      AND rd.status <> 'Ditolak'
+      AND COALESCE(rd.delete_status, 'None') <> 'Approved'
+    LIMIT 1
+");
+if ($stmt_lbkm) {
+    mysqli_stmt_bind_param($stmt_lbkm, 's', $no_ppx);
+    mysqli_stmt_execute($stmt_lbkm);
+    $res_lbkm = mysqli_stmt_get_result($stmt_lbkm);
+    if ($res_lbkm && mysqli_num_rows($res_lbkm) > 0) {
+        $linked_monthly_bkm = mysqli_fetch_assoc($res_lbkm);
+    }
+    mysqli_stmt_close($stmt_lbkm);
+}
+
 // Ambil daftar master akun untuk dropdown
 $q_akun = mysqli_query($conn, "SELECT no_akun, nama_akun FROM master_akun ORDER BY no_akun ASC");
 $master_akun_list = [];
@@ -394,6 +416,20 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                 <button class="close" data-dismiss="alert"><span>&times;</span></button>
             </div>
             <?php unset($_SESSION[$t]); endif; endforeach; ?>
+
+            <?php if ($linked_monthly_bkm): ?>
+            <div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap" style="gap:10px;">
+                <div>
+                    <i class="fas fa-link mr-2"></i>
+                    <strong>PPX ini sudah masuk ke BKM Non Budget</strong> (<?= htmlspecialchars($linked_monthly_bkm['no_realisasi']) ?>) pada
+                    <strong><?= htmlspecialchars($linked_monthly_bkm['budget_name']) ?></strong>.
+                    Lakukan realisasi BKK langsung di halaman Realisasi Bulanan agar tidak tercatat ganda.
+                </div>
+                <a href="../z_realisasi_ppx/detail.php?id_budget=<?= (int)$linked_monthly_bkm['id_budget'] ?>" class="btn btn-sm btn-primary font-weight-bold">
+                    <i class="fas fa-external-link-alt mr-1"></i> Buka Realisasi Kas Bulanan
+                </a>
+            </div>
+            <?php endif; ?>
 
             <!-- Info PPX Header -->
             <div class="info-box">

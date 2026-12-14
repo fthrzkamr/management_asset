@@ -56,7 +56,7 @@ $q_budgets = mysqli_query($conn, "
     LEFT JOIN (
         SELECT 
             id_budget,
-            SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) AS total_approved,
+            SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' AND id_detail_budget > 0 THEN nominal_realisasi ELSE 0 END) AS total_approved,
             SUM(CASE WHEN status = 'Menunggu Approval' THEN nominal_realisasi ELSE 0 END) AS total_pending,
             COUNT(CASE WHEN status = 'Menunggu Approval' THEN 1 END) AS count_pending,
             COUNT(CASE WHEN status = 'Disetujui' THEN 1 END) AS count_approved,
@@ -101,6 +101,7 @@ if (!empty($id_budget_all)) {
 
     // Ambil semua entri realisasi untuk budget-budget ini
     $reals_non_budget = [];
+    $reals_bkm_kat    = [];
     $q_reals = mysqli_query($conn, "
         SELECT rd.*, u.nama_user as approver_name,
                bc_nb.category_name AS nb_category_name
@@ -112,7 +113,9 @@ if (!empty($id_budget_all)) {
     ");
     if ($q_reals) {
         while ($rl = mysqli_fetch_assoc($q_reals)) {
-            if (($rl['jenis_transaksi'] ?? 'BKK') === 'BKK' && (int)$rl['id_detail_budget'] === 0) {
+            if (($rl['jenis_transaksi'] ?? 'BKK') === 'BKM' && !empty($rl['bkm_kategori'])) {
+                $reals_bkm_kat[$rl['id_budget']][] = $rl;
+            } elseif (($rl['jenis_transaksi'] ?? 'BKK') === 'BKK' && (int)$rl['id_detail_budget'] === 0) {
                 $reals_non_budget[$rl['id_budget']][] = $rl;
             } else {
                 $reals_map[$rl['id_detail_budget']][] = $rl;
@@ -182,8 +185,14 @@ function render_asmen_realisasi_subtable(array $rows, bool $is_non_budget = fals
                 </td>
                 <td>
                     <strong class="text-dark"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></strong>
+                    <?php if ($is_bkm && !empty($rl['bkm_kategori'])): ?>
+                        <div class="small text-success font-weight-bold"><?= htmlspecialchars($rl['bkm_kategori']) ?></div>
+                    <?php endif; ?>
                     <?php if ($is_non_budget && !empty($rl['nb_category_name'])): ?>
                         <div class="small text-muted"><?= htmlspecialchars($rl['nb_category_name']) ?></div>
+                    <?php endif; ?>
+                    <?php if (!empty($rl['no_ppx_ref'])): ?>
+                        <div class="small text-primary font-monospace">Ref PPX: <?= htmlspecialchars($rl['no_ppx_ref']) ?></div>
                     <?php endif; ?>
                 </td>
                 <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
@@ -647,6 +656,33 @@ $cnt_no_real  = count(array_filter($budgets, fn($r) => (int)$r['total_entries'] 
                                 </div>
                             </div>
                             <?php endforeach; ?>
+                        <?php endif; ?>
+
+                        <?php
+                        $bkm_kat_for_budget = $reals_bkm_kat[$mid] ?? [];
+                        if (!empty($bkm_kat_for_budget)):
+                            $bkm_kat_tot_app = 0.0;
+                            foreach ($bkm_kat_for_budget as $bkr) {
+                                if ($bkr['status'] === 'Disetujui' && ($bkr['delete_status'] ?? 'None') !== 'Approved') {
+                                    $bkm_kat_tot_app += (float)($bkr['uang_kembali'] ?: $bkr['nominal_realisasi']);
+                                }
+                            }
+                        ?>
+                        <div class="item-box border-success" style="border-left:4px solid #10b981 !important;">
+                            <div class="item-box-head" style="background:#f0fdf4;">
+                                <div>
+                                    <span class="badge badge-success mr-1">BKM</span>
+                                    <strong style="font-size:13px;">Kas Masuk (BKM) Anggaran &amp; Non-Budget</strong>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-muted small">Disetujui:</span>
+                                    <strong class="text-success ml-1" style="font-size:13px;">Rp <?= number_format($bkm_kat_tot_app, 0, ',', '.') ?></strong>
+                                </div>
+                            </div>
+                            <div class="p-2 px-3">
+                                <?php render_asmen_realisasi_subtable($bkm_kat_for_budget, false); ?>
+                            </div>
+                        </div>
                         <?php endif; ?>
 
                         <?php

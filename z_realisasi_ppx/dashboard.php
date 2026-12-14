@@ -50,8 +50,8 @@ LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
 LEFT JOIN (
     SELECT 
         id_budget,
-        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) AS total_approved,
-        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND bkm_kategori IN ('Anggaran Kas Besar', 'Anggaran Besar') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END) AS bkm_besar_total,
+        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' AND id_detail_budget > 0 THEN nominal_realisasi ELSE 0 END) AS total_approved,
+        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND bkm_kategori IN ('Anggaran Kas Besar', 'Anggaran Besar', 'Anggaran Kas Kecil GA', 'Anggaran GA', 'Non Budget') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END) AS bkm_besar_total,
         COUNT(CASE WHEN status = 'Menunggu Approval' THEN 1 END) AS count_pending,
         COUNT(CASE WHEN status = 'Draft' THEN 1 END) AS count_draft,
         COUNT(DISTINCT CASE WHEN status = 'Disetujui' AND id_detail_budget > 0 THEN id_detail_budget END) AS items_realized

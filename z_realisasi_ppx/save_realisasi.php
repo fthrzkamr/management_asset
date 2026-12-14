@@ -265,9 +265,10 @@ if (!empty($_FILES['bukti']['name'][0])) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Cek Threshold Approval & Aturan BKM Anggaran Kas Besar
 // ─────────────────────────────────────────────────────────────────────────────
-$items_detail_ids = $_POST['item_detail_id'] ?? [];
-$items_nb_cats    = $_POST['non_budget_category_id'] ?? [];
-$items_bkm_kat    = $_POST['bkm_kategori'] ?? [];
+$items_detail_ids  = $_POST['item_detail_id'] ?? [];
+$items_nb_cats     = $_POST['non_budget_category_id'] ?? [];
+$items_nb_ppx_refs = $_POST['no_ppx_ref_bkk'] ?? [];
+$items_bkm_kat     = $_POST['bkm_kategori'] ?? [];
 $items_keterangan = $_POST['item_keterangan'] ?? [];
 $items_jumlah     = $_POST['item_jumlah'] ?? [];
 
@@ -328,6 +329,7 @@ if ($is_bkm_kategori && $first_bkm_kat_raw === 'Non Budget') {
 
 $items_check = [];
 $total_input_nominal = 0;
+$planned_input_nominal = 0;
 $has_planned_bkk_item = false;
 $has_non_budget_bkk_item = false;
 foreach ($items_detail_ids as $idx => $det_raw) {
@@ -355,6 +357,7 @@ foreach ($items_detail_ids as $idx => $det_raw) {
         $det_int = (int)$det_str;
         if ($jenis_transaksi === 'BKK' && $det_int > 0) {
             $has_planned_bkk_item = true;
+            $planned_input_nominal += $amt_val;
         }
         $items_check[] = [
             'id_detail'     => $det_int,
@@ -415,13 +418,13 @@ if ($action === 'draft') {
     $is_bertahap = !empty($budget['master_id']) && $dana_cair_master > 0
         && ((int)($budget['master_allocated'] ?? 0) === 0 || $dana_cair_master < ($pagu_target - 0.01));
 
-    if ($is_bertahap && $jenis_transaksi === 'BKK') {
+    if ($is_bertahap && $jenis_transaksi === 'BKK' && $planned_input_nominal > 0) {
         $excl_sql = $id_real_detail > 0 ? " AND id_real_detail != " . (int)$id_real_detail : "";
         $q_cap = mysqli_query($conn, "
             SELECT
-                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND status = 'Disetujui' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_app,
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND id_detail_budget > 0 AND status = 'Disetujui' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_app,
                 COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') AND status = 'Disetujui' THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END), 0) AS bkm_app,
-                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND status = 'Menunggu Approval' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_pend
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND id_detail_budget > 0 AND status = 'Menunggu Approval' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_pend
             FROM ppx_realisasi_detail2
             WHERE id_budget = $id_budget
               AND COALESCE(delete_status, 'None') <> 'Approved'
@@ -431,8 +434,8 @@ if ($action === 'draft') {
         $net_committed  = max(0, (float)$r_cap['bkk_app'] - (float)$r_cap['bkm_app']) + (float)$r_cap['bkk_pend'];
         $sisa_dana_cair = max(0, $dana_cair_master - $net_committed);
 
-        if ($total_input_nominal > ($sisa_dana_cair + 0.01)) {
-            $_SESSION['error'] = "Nominal BKK (Rp " . number_format($total_input_nominal, 0, ',', '.') . ") melebihi sisa dana Master yang sudah cair saat ini (Rp " . number_format($sisa_dana_cair, 0, ',', '.') . " dari total cair Rp " . number_format($dana_cair_master, 0, ',', '.') . "). Silakan sesuaikan nominal atau tunggu penyaluran tahap berikutnya.";
+        if ($planned_input_nominal > ($sisa_dana_cair + 0.01)) {
+            $_SESSION['error'] = "Nominal BKK item anggaran rencana (Rp " . number_format($planned_input_nominal, 0, ',', '.') . ") melebihi sisa dana Master yang sudah cair saat ini (Rp " . number_format($sisa_dana_cair, 0, ',', '.') . " dari total cair Rp " . number_format($dana_cair_master, 0, ',', '.') . "). Silakan sesuaikan nominal atau tunggu penyaluran tahap berikutnya.";
             header("Location: $redirect");
             exit();
         }
@@ -498,7 +501,9 @@ try {
         }
         $nb_cat_sql  = $nb_cat_edit > 0 ? $nb_cat_edit : "NULL";
         $bkm_kat_val = $is_bkm_kategori ? ("'" . mysqli_real_escape_string($conn, $first_bkm_kat_raw) . "'") : "NULL";
-        $no_ppx_sql  = ($no_ppx_ref !== '') ? ("'" . mysqli_real_escape_string($conn, $no_ppx_ref) . "'") : "NULL";
+        $bkk_nb_ref_edit = (!$is_bkm_kategori && $id_detail_item === 0) ? trim((string)($items_nb_ppx_refs[0] ?? '')) : '';
+        $final_ppx_ref   = $no_ppx_ref !== '' ? $no_ppx_ref : $bkk_nb_ref_edit;
+        $no_ppx_sql  = ($final_ppx_ref !== '') ? ("'" . mysqli_real_escape_string($conn, $final_ppx_ref) . "'") : "NULL";
         $raw_amt        = str_replace('.', '', $items_jumlah[0] ?? '0');
         $amt_val        = max(0, (float)$raw_amt);
         if ($amt_val <= 0) {
@@ -616,8 +621,10 @@ try {
             $nom_val = ($jenis_transaksi === 'BKK') ? $amt_val : 0;
             $uk_val  = ($jenis_transaksi === 'BKM') ? $amt_val : 0;
             $bkm_kat_sql = $is_row_bkm_kat ? ("'" . mysqli_real_escape_string($conn, $row_kat_raw) . "'") : "NULL";
-            $no_ppx_sql  = ($is_row_bkm_kat && $row_kat_raw === 'Non Budget' && $no_ppx_ref !== '')
-                ? ("'" . mysqli_real_escape_string($conn, $no_ppx_ref) . "'")
+            $row_bkk_ppx = $is_row_nb_bkk ? trim((string)($items_nb_ppx_refs[$idx] ?? '')) : '';
+            $row_ppx_ref = ($is_row_bkm_kat && $row_kat_raw === 'Non Budget') ? $no_ppx_ref : $row_bkk_ppx;
+            $no_ppx_sql  = ($row_ppx_ref !== '')
+                ? ("'" . mysqli_real_escape_string($conn, $row_ppx_ref) . "'")
                 : "NULL";
 
             $sql_ins = "INSERT INTO ppx_realisasi_detail2 

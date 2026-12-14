@@ -158,6 +158,7 @@ if (!function_exists('check_realisasi_threshold')) {
 
         // Cek alokasi per item jika BKK (pengeluaran)
         if ($jenis === 'BKK') {
+            $planned_transaksi = 0.0;
             foreach ($items_input as $it) {
                 $det_id = (int)($it['id_detail'] ?? 0);
                 $nom    = (float)($it['nominal'] ?? 0);
@@ -168,6 +169,7 @@ if (!function_exists('check_realisasi_threshold')) {
                     $reasons[] = "Pengeluaran Di Luar Anggaran / Non-Budget (Rp " . number_format($nom, 0, ',', '.') . ") wajib persetujuan Asmen Finance";
                     continue;
                 }
+                $planned_transaksi += $nom;
 
                 $q_it = mysqli_query($conn, "SELECT total, rincian FROM ppx_monthly_budget_item_detail WHERE id = $det_id LIMIT 1");
                 if ($q_it && $r_it = mysqli_fetch_assoc($q_it)) {
@@ -193,28 +195,29 @@ if (!function_exists('check_realisasi_threshold')) {
                 }
             }
 
-            // Cek total budget allocation - jika sudah dialokasikan dari Master Budget, gunakan dana cair aktual (master_allocation)
-            // agar realisasi & threshold mengikuti penyaluran bertahap maupun penuh.
-            $q_bg = mysqli_query($conn, "SELECT total_allocation, approved_allocation, master_id, master_allocation FROM ppx_monthly_budget WHERE id_budget = " . (int)$id_budget . " LIMIT 1");
-            if ($q_bg && $r_bg = mysqli_fetch_assoc($q_bg)) {
-                $base_alloc = $r_bg['approved_allocation'] !== null ? (float)$r_bg['approved_allocation'] : (float)$r_bg['total_allocation'];
-                $tot_alloc = (!empty($r_bg['master_id']) && (float)$r_bg['master_allocation'] > 0)
-                    ? (float)$r_bg['master_allocation']
-                    : $base_alloc;
-                $q_bg_sp = mysqli_query($conn, "
-                    SELECT 
-                        SUM(CASE WHEN jenis_transaksi = 'BKK' AND status = 'Disetujui' AND COALESCE(delete_status, 'None') <> 'Approved' THEN nominal_realisasi ELSE 0 END) AS spent_bkk,
-                        SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') AND status = 'Disetujui' AND COALESCE(delete_status, 'None') <> 'Approved' THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END) AS back_bkm
-                    FROM ppx_realisasi_detail2
-                    WHERE id_budget = " . (int)$id_budget
-                );
-                $cur_tot_spent = 0;
-                if ($q_bg_sp && $r_bg_sp = mysqli_fetch_assoc($q_bg_sp)) {
-                    $cur_tot_spent = max(0, (float)$r_bg_sp['spent_bkk'] - (float)$r_bg_sp['back_bkm']);
-                }
-                if ($tot_alloc > 0 && ($cur_tot_spent + $total_transaksi) > $tot_alloc) {
-                    $needs_approval = true;
-                    $reasons[] = "Total anggaran bulanan over budget (Alokasi: Rp " . number_format($tot_alloc, 0, ',', '.') . ", Terealisasi akan jadi: Rp " . number_format($cur_tot_spent + $total_transaksi, 0, ',', '.') . ")";
+            // Cek total budget allocation untuk item rencana anggaran (id_detail_budget > 0)
+            if ($planned_transaksi > 0) {
+                $q_bg = mysqli_query($conn, "SELECT total_allocation, approved_allocation, master_id, master_allocation FROM ppx_monthly_budget WHERE id_budget = " . (int)$id_budget . " LIMIT 1");
+                if ($q_bg && $r_bg = mysqli_fetch_assoc($q_bg)) {
+                    $base_alloc = $r_bg['approved_allocation'] !== null ? (float)$r_bg['approved_allocation'] : (float)$r_bg['total_allocation'];
+                    $tot_alloc = (!empty($r_bg['master_id']) && (float)$r_bg['master_allocation'] > 0)
+                        ? (float)$r_bg['master_allocation']
+                        : $base_alloc;
+                    $q_bg_sp = mysqli_query($conn, "
+                        SELECT 
+                            SUM(CASE WHEN jenis_transaksi = 'BKK' AND id_detail_budget > 0 AND status = 'Disetujui' AND COALESCE(delete_status, 'None') <> 'Approved' THEN nominal_realisasi ELSE 0 END) AS spent_bkk,
+                            SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') AND status = 'Disetujui' AND COALESCE(delete_status, 'None') <> 'Approved' THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END) AS back_bkm
+                        FROM ppx_realisasi_detail2
+                        WHERE id_budget = " . (int)$id_budget
+                    );
+                    $cur_tot_spent = 0;
+                    if ($q_bg_sp && $r_bg_sp = mysqli_fetch_assoc($q_bg_sp)) {
+                        $cur_tot_spent = max(0, (float)$r_bg_sp['spent_bkk'] - (float)$r_bg_sp['back_bkm']);
+                    }
+                    if ($tot_alloc > 0 && ($cur_tot_spent + $planned_transaksi) > $tot_alloc) {
+                        $needs_approval = true;
+                        $reasons[] = "Total anggaran bulanan over budget (Alokasi: Rp " . number_format($tot_alloc, 0, ',', '.') . ", Terealisasi akan jadi: Rp " . number_format($cur_tot_spent + $planned_transaksi, 0, ',', '.') . ")";
+                    }
                 }
             }
         }
@@ -238,7 +241,7 @@ if (!function_exists('recalc_budget_remaining')) {
 
         $q_real_tot = mysqli_query($conn, "
             SELECT
-                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END), 0) AS sum_bkk,
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND id_detail_budget > 0 THEN nominal_realisasi ELSE 0 END), 0) AS sum_bkk,
                 COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END), 0) AS sum_bkm
             FROM ppx_realisasi_detail2
             WHERE id_budget = $id_b
@@ -298,30 +301,15 @@ if (!function_exists('get_approved_ppx_for_bkm_non_budget')) {
      * dan belum terpakai di BKM Non Budget aktif lain, untuk referensi wajib BKM Non Budget.
      */
     function get_approved_ppx_for_bkm_non_budget($conn, int $owner_user_id, int $exclude_real_detail_id = 0, bool $is_admin = false): array {
-        $where = ["pr.status IN ('Uang Muka', 'Done', 'Selesai')"];
-
-        if (!$is_admin && $owner_user_id > 0) {
-            $u_q = mysqli_query($conn, "
-                SELECT u.id_cabang, mc.nama_cabang
-                FROM user_dfm u
-                LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
-                WHERE u.id_user = $owner_user_id
-                LIMIT 1
-            ");
-            $u_row = $u_q ? mysqli_fetch_assoc($u_q) : null;
-            $conds = ["pr.user_id = $owner_user_id"];
-            if ($u_row) {
-                $cab_id = trim((string)($u_row['id_cabang'] ?? ''));
-                $cab_nm = trim((string)($u_row['nama_cabang'] ?? ''));
-                if ($cab_id !== '') {
-                    $conds[] = "pr.cabang_user = '" . mysqli_real_escape_string($conn, $cab_id) . "'";
-                }
-                if ($cab_nm !== '') {
-                    $conds[] = "pr.cabang = '" . mysqli_real_escape_string($conn, $cab_nm) . "'";
-                }
-            }
-            $where[] = '(' . implode(' OR ', $conds) . ')';
+        if ($owner_user_id <= 0) {
+            return [];
         }
+
+        // Selalu filter berdasarkan pengaju/pembuat anggaran (created_by) agar PPX milik user lain tidak ikut muncul
+        $where = [
+            "pr.status IN ('Uang Muka', 'Done', 'Selesai')",
+            "pr.user_id = $owner_user_id",
+        ];
 
         $excl_id = (int)$exclude_real_detail_id;
         $where[] = "NOT EXISTS (
@@ -330,6 +318,10 @@ if (!function_exists('get_approved_ppx_for_bkm_non_budget')) {
               AND rd.id_real_detail <> $excl_id
               AND rd.status <> 'Ditolak'
               AND COALESCE(rd.delete_status, 'None') <> 'Approved'
+        )";
+        $where[] = "NOT EXISTS (
+            SELECT 1 FROM ppx_realisasi r_old
+            WHERE r_old.no_ppx = pr.no_ppx
         )";
 
         $sql = "
