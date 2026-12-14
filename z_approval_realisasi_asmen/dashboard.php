@@ -234,7 +234,7 @@ function render_asmen_realisasi_subtable(array $rows, bool $is_non_budget = fals
                 </td>
                 <td>
                     <?php if ($del_st === 'Requested'): ?>
-                        <div class="mb-1"><span class="badge badge-warning px-2 py-1"><i class="fas fa-exclamation-triangle mr-1"></i> Mohon Hapus</span></div>
+                        <div class="mb-1"><span class="badge badge-warning text-dark px-2 py-1"><i class="fas fa-exclamation-triangle mr-1"></i> Mohon Hapus</span></div>
                         <div class="small text-danger font-italic mb-1" style="font-size:11px;">Alasan: <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?></div>
                         <div class="d-flex align-items-center" style="gap:5px;">
                             <form action="action.php" method="POST" style="display:inline;" data-confirm="Setujui pembatalan/hapus transaksi ini? Saldo anggaran akan dikembalikan.">
@@ -497,7 +497,7 @@ $cnt_no_real  = count(array_filter($budgets, fn($r) => (int)$r['total_entries'] 
                 </div>
                 <div class="f-tab" onclick="doFilter('wait',this)">
                     <i class="fas fa-clock text-warning"></i> Menunggu
-                    <span class="badge badge-warning ml-1"><?= $cnt_pending ?></span>
+                    <span class="badge badge-warning text-dark ml-1"><?= $cnt_pending ?></span>
                 </div>
                 <div class="f-tab" onclick="doFilter('ok',this)">
                     <i class="fas fa-check-circle text-success"></i> Selesai
@@ -703,7 +703,7 @@ $cnt_no_real  = count(array_filter($budgets, fn($r) => (int)$r['total_entries'] 
                                 </div>
                                 <div class="text-right">
                                     <span class="text-muted small">Disetujui:</span>
-                                    <strong class="text-warning ml-1" style="font-size:13px;">Rp <?= number_format($nb_net_app, 0, ',', '.') ?></strong>
+                                    <strong class="ml-1" style="color:#b45309; font-size:13px;">Rp <?= number_format($nb_net_app, 0, ',', '.') ?></strong>
                                 </div>
                             </div>
                             <div class="p-2 px-3">

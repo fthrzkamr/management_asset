@@ -112,7 +112,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                         <a class="nav-link active" data-toggle="tab" href="#panel-mng-biasa">
                             <i class="fas fa-wallet mr-1"></i>Anggaran Biasa
                             <?php if ($pending_biasa_count > 0): ?>
-                                <span class="badge badge-warning"><?= $pending_biasa_count ?></span>
+                                <span class="badge badge-warning text-dark"><?= $pending_biasa_count ?></span>
                             <?php endif; ?>
                         </a>
                     </li>
@@ -137,7 +137,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                         <i class="fas fa-bell text-warning fa-lg mr-3"></i>
                         <div>
                             <strong><?= $pending_biasa_count ?> anggaran biasa</strong> sedang menunggu persetujuan Anda.
-                            Klik tombol <i class="fas fa-eye"></i> <strong>Detail</strong> pada baris yang berstatus <span class="badge badge-warning">Menunggu</span> untuk memprosesnya.
+                            Klik tombol <i class="fas fa-eye"></i> <strong>Detail</strong> pada baris yang berstatus <span class="badge badge-warning text-dark">Menunggu</span> untuk memprosesnya.
                         </div>
                     </div>
                     <?php endif; ?>

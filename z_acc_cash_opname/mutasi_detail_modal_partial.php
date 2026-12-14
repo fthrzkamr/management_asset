@@ -89,13 +89,13 @@
                             <table class="table table-sm table-bordered table-hover mb-0" style="font-size:12.5px;">
                                 <thead style="position:sticky; top:0; z-index:2;">
                                     <tr>
-                                        <th class="text-center text-white" style="background:#0070c0; width:6%;">NO</th>
-                                        <th class="text-center text-dark" style="background:#00e600; width:11%;">TANGGAL</th>
-                                        <th class="text-right text-dark" style="background:#00e600; width:14%;">UANG MASUK</th>
-                                        <th class="text-right text-dark" style="background:#00e600; width:14%;">UANG KELUAR</th>
-                                        <th class="text-right text-dark" style="background:#ff7f27; width:15%;">SALDO BANK</th>
-                                        <th class="text-dark" style="background:#00e600; width:30%;">KETERANGAN</th>
-                                        <th class="text-center text-dark" style="background:#ff7f27; width:10%;">BULAN</th>
+                                        <th class="text-center text-white" style="background:#1e3a8a; width:6%;">NO</th>
+                                        <th class="text-center" style="background:#dcfce7; color:#14532d; width:11%;">TANGGAL</th>
+                                        <th class="text-right" style="background:#dcfce7; color:#14532d; width:14%;">UANG MASUK</th>
+                                        <th class="text-right" style="background:#dcfce7; color:#14532d; width:14%;">UANG KELUAR</th>
+                                        <th class="text-right" style="background:#ffedd5; color:#7c2d12; width:15%;">SALDO BANK</th>
+                                        <th style="background:#dcfce7; color:#14532d; width:30%;">KETERANGAN</th>
+                                        <th class="text-center" style="background:#ffedd5; color:#7c2d12; width:10%;">BULAN</th>
                                     </tr>
                                 </thead>
                                 <tbody id="mdTableBody"></tbody>

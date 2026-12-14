@@ -191,7 +191,7 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                 <div class="form-group p-3 rounded border" id="boxMutasiSection" style="background:#f8fafc;">
                                     <div class="d-flex justify-content-between align-items-center mb-1">
                                         <label class="small font-weight-bold text-primary mb-0">
-                                            <i class="fas fa-file-invoice-dollar mr-1"></i> Referensi Mutasi Rekening (Saldo Buku Sistem)
+                                            <i class="fas fa-file-invoice-dollar mr-1"></i> Referensi Mutasi Rekening
                                         </label>
                                         <?php if ($has_global): ?>
                                         <button type="button" class="btn btn-link btn-sm p-0 small font-weight-bold" id="btnToggleManualMutasi" style="display:none;" onclick="toggleManualMutasiMode()">
@@ -593,7 +593,7 @@ function renderMutasiSectionUI(matchedUploads, activeUpload) {
                     '<span class="text-muted ml-2">Periode: ' + escapeHtml(activeUpload.per_lbl) + '</span>' +
                 '</div>' +
                 '<div class="d-flex align-items-center" style="gap:6px;">' +
-                    '<button type="button" class="btn btn-xs btn-outline-primary font-weight-bold py-0 px-2" style="font-size:12px;" onclick="openMutasiDetailModal(' + activeUpload.id_upload + ', document.getElementById(\'inputTanggalOpname\').value)">' +
+                    '<button type="button" class="btn btn-sm btn-outline-primary font-weight-bold py-0 px-2" style="font-size:12px;" onclick="openMutasiDetailModal(' + activeUpload.id_upload + ', document.getElementById(\'inputTanggalOpname\').value)">' +
                         '<i class="fas fa-list-alt mr-1"></i> Lihat Rincian' +
                     '</button>' +
                     '<span class="badge badge-light border text-success"><i class="fas fa-link mr-1"></i> Terhubung Otomatis</span>' +

@@ -307,7 +307,7 @@ function render_realisasi_tx_row(array $rl, int $r_no, int $id_budget, bool $isO
             </div>
             <?php endif; ?>
             <?php if ($del_st === 'Requested'): ?>
-            <div class="text-warning small mt-1">
+            <div class="small mt-1" style="color:#b45309;">
                 <i class="fas fa-exclamation-triangle mr-1"></i> <strong>Alasan Hapus:</strong> <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?>
             </div>
             <?php endif; ?>
@@ -646,8 +646,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                             <strong>Input transaksi belum bisa dilakukan.</strong> Status anggaran ini masih
                             <strong>"<?= htmlspecialchars($budget['status']) ?>"</strong> — BKM &amp; realisasi baru bisa diinput setelah disetujui oleh Asmen / Manager.
                         <?php else: ?>
-                            <strong>Langkah Awal Realisasi — Input BKM Terlebih Dahulu:</strong>
-                            Silakan masukkan <strong>BKM (Bukti Kas Masuk)</strong> terlebih dahulu (pilih <strong>Anggaran Kas Besar</strong> untuk anggaran berjalan, atau <strong>Non Budget / Kas Kecil GA</strong> untuk dana di luar rencana) beserta nominal dan buktinya agar realisasi BKK dapat digunakan.
+                            <strong>Input BKM terlebih dahulu</strong> (<strong>Anggaran Kas Besar</strong> atau <strong>Non Budget / Kas Kecil GA</strong>) beserta bukti agar realisasi BKK aktif.
                         <?php endif; ?>
                     </div>
                 </div>
@@ -661,7 +660,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
             <div class="alert alert-info d-flex align-items-center justify-content-between flex-wrap" style="gap:10px;">
                 <div>
                     <i class="fas fa-info-circle mr-2"></i>
-                    <strong>BKM Non-Budget / Kas Kecil GA aktif:</strong> Anda sudah bisa input <strong>BKK Di Luar Anggaran (Non-Budget)</strong>. Untuk merealisasikan item rencana anggaran, input juga BKM <strong>Anggaran Kas Besar</strong>.
+                    <strong>BKM Non-Budget / Kas Kecil GA aktif:</strong> Bisa input <strong>BKK Non-Budget</strong>. Untuk item anggaran rencana, input BKM <strong>Anggaran Kas Besar</strong>.
                 </div>
                 <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="openKasModal('BKK', 'NON_BUDGET')">
                     <i class="fas fa-plus mr-1"></i> Input BKK Non-Budget
@@ -765,7 +764,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                                             <span class="d-block text-muted font-weight-normal" style="font-size:10.5px;">(BKK: <?= number_format($total_approved_budget, 0, ',', '.') ?> &minus; BKM: <?= number_format($total_kembali_budget, 0, ',', '.') ?>)</span>
                                         <?php endif; ?>
                                         <?php if ($non_budget_approved_total > 0 || $bkm_non_budget_total > 0): ?>
-                                            <span class="d-block text-warning font-weight-bold" style="font-size:10.5px;">+ Non-Budget BKK: Rp <?= number_format($non_budget_approved_total, 0, ',', '.') ?></span>
+                                            <span class="d-block font-weight-bold" style="color:#b45309; font-size:10.5px;">+ Non-Budget BKK: Rp <?= number_format($non_budget_approved_total, 0, ',', '.') ?></span>
                                         <?php endif; ?>
                                     </div>
                                 </div>
@@ -830,7 +829,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         <i class="fas fa-arrow-turn-down mr-1"></i> Riwayat Kas Masuk (BKM) Anggaran
                     </h6>
                     <?php if ($canInputKas): ?>
-                    <button type="button" class="btn btn-xs btn-outline-success py-1 px-2" style="font-size:12px;" onclick="openKasModal('BKM', 0)">
+                    <button type="button" class="btn btn-sm btn-outline-success py-1 px-2" style="font-size:12px;" onclick="openKasModal('BKM', 0)">
                         <i class="fas fa-plus mr-1"></i> Input BKM
                     </button>
                     <?php endif; ?>
@@ -1191,7 +1190,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         <div class="drop-zone" onclick="document.getElementById('kasFileInput').click()">
                             <i class="fas fa-file-invoice text-primary fa-2x mb-2 d-block"></i>
                             <p class="mb-1 text-muted" id="kasBuktiHint" style="font-size: 13px;">
-                                Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — boleh dikosongkan dan menyusul lewat tombol <strong>Nota Susulan</strong>
+                                Klik atau tarik file nota (JPG/PNG/PDF) — boleh menyusul lewat <strong>Nota Susulan</strong>
                             </p>
                             <input type="file" id="kasFileInput" name="bukti[]" accept=".jpg,.jpeg,.png,.pdf" multiple style="display:none;" onchange="handleKasFiles(this)">
                             <div id="kasFilePreview" class="d-flex flex-wrap justify-content-center mt-2"></div>
@@ -1213,7 +1212,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                             <table class="table table-sm mb-0 rincian-table" id="tableKasRincian">
                                 <thead>
                                     <tr>
-                                        <th width="45%" id="thAkun">Akun Biaya yang Dikeluarkan (Memotong Anggaran)</th>
+                                        <th width="45%" id="thAkun">Akun Biaya</th>
                                         <th width="32%">Keterangan</th>
                                         <th width="18%" class="text-right">Jumlah (Rp)</th>
                                         <th width="5%" class="text-center"></th>
@@ -1236,10 +1235,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                 </div>
 
                 <!-- Modal Footer -->
-                <div class="modal-footer d-flex justify-content-between align-items-center px-4 py-3" style="background:#f8fafc; border-top: 1px solid #e2e8f0;">
-                    <div class="small text-muted font-weight-bold" id="footerAkunKas">
-                        Akun kas: 1101-21-01 Kas Operasional <?= htmlspecialchars($budget['nama_cabang'] ?? 'Jakarta') ?>
-                    </div>
+                <div class="modal-footer d-flex justify-content-end align-items-center px-4 py-3" style="background:#f8fafc; border-top: 1px solid #e2e8f0;">
                     <div class="d-flex" style="gap: 8px;">
                         <button type="button" class="btn btn-light border px-3" data-dismiss="modal">Tutup</button>
                         <button type="submit" data-kas-action="draft" onclick="document.getElementById('kasSubmitAction').value='draft'" class="btn btn-outline-primary px-3">
@@ -1269,7 +1265,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
             </div>
             <div class="modal-body">
                 <div class="alert alert-warning small mb-3">
-                    <i class="fas fa-exclamation-triangle mr-1"></i> Transaksi yang sudah disetujui tidak langsung terhapus dari sistem. Permohonan pembatalan akan dikirimkan ke <strong>Asmen Finance</strong> beserta alasan pembatalan. Jika disetujui Asmen, saldo anggaran akan dikembalikan dan histori transaksi tetap tercatat secara rapi.
+                    <i class="fas fa-exclamation-triangle mr-1"></i> Permohonan pembatalan akan dikirim ke <strong>Asmen Finance</strong>. Jika disetujui, saldo anggaran dikembalikan.
                 </div>
                 <div class="form-group">
                     <label class="font-weight-bold small">Nomor Transaksi</label>
@@ -1301,7 +1297,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
             </div>
             <div class="modal-body">
                 <div class="alert alert-info small mb-3">
-                    <i class="fas fa-info-circle mr-1"></i> Lampirkan file nota/kwitansi resmi susulan pada transaksi ini. File akan otomatis ditambahkan ke daftar bukti tanpa mengubah nominal transaksi.
+                    <i class="fas fa-info-circle mr-1"></i> Lampirkan nota susulan (JPG, PNG, PDF — maks. 5MB per file).
                 </div>
                 <div class="form-group">
                     <label class="font-weight-bold small">Nomor Transaksi BKK</label>
@@ -1435,10 +1431,10 @@ function switchKasTab(jenis, preserveRows) {
             buktiBadge.textContent = 'Opsional';
         }
         if (buktiHint) {
-            buktiHint.innerHTML = 'Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — boleh dikosongkan dan menyusul lewat tombol <strong>Nota Susulan</strong>';
+            buktiHint.innerHTML = 'Klik atau tarik file nota (JPG/PNG/PDF) — boleh menyusul lewat <strong>Nota Susulan</strong>';
         }
         if (lblSec2) lblSec2.textContent = '2. Rincian Biaya / Akun yang Dibiayai';
-        if (thAkun) thAkun.textContent = 'Akun Biaya yang Dikeluarkan (Memotong Anggaran)';
+        if (thAkun) thAkun.textContent = 'Akun Biaya';
         if (lblTot) lblTot.textContent = 'Total Pengeluaran (BKK):';
     } else {
         btnBKM.className = 'kas-tab-btn active-bkm';
@@ -1598,10 +1594,9 @@ function addKasRow(selectedId, keteranganVal, jumlahVal, selectedNbCatId, select
                 ppxBoxHtml += `<option value="${escHtmlKas(p.no_ppx)}" ${psel}>[${escHtmlKas(p.no_ppx)}] ${escHtmlKas(p.tujuan)} — Rp ${formatRupiah(Math.round(p.nominal))} (${escHtmlKas(p.tanggal)}, ${escHtmlKas(p.status)})</option>`;
             });
             ppxBoxHtml += '</select>';
-            ppxBoxHtml += '<small class="text-muted d-block mt-1">BKM Non Budget wajib mengacu pada Pengajuan PPX yang sudah disetujui.</small>';
         } else {
-            ppxBoxHtml += '<div class="small text-danger font-weight-bold mb-1"><i class="fas fa-exclamation-triangle mr-1"></i> Belum ada Pengajuan PPX Non-Budget yang disetujui (Uang Muka / Selesai).</div>';
-            ppxBoxHtml += '<a href="../z_pengajuan_ppx/add.php" target="_blank" class="btn btn-xs btn-warning text-dark font-weight-bold py-1 px-2" style="font-size:11px;"><i class="fas fa-plus mr-1"></i> Buat Pengajuan PPX Dulu</a>';
+            ppxBoxHtml += '<div class="small text-danger font-weight-bold mb-1"><i class="fas fa-exclamation-triangle mr-1"></i> Belum ada Pengajuan PPX yang disetujui.</div>';
+            ppxBoxHtml += '<a href="../z_pengajuan_ppx/add.php" target="_blank" class="btn btn-sm btn-warning text-dark font-weight-bold py-0 px-2" style="font-size:11px;"><i class="fas fa-plus mr-1"></i> Buat Pengajuan PPX</a>';
         }
         ppxBoxHtml += '</div>';
 
@@ -1726,7 +1721,7 @@ function updateAkunInfo($sel) {
             padding: '5px 8px',
             color: '#92400e'
         }).html(
-            '<i class="fas fa-bolt mr-1 text-warning"></i> <strong>Di Luar Anggaran (Non-Budget):</strong> Pilih kategori biaya di atas. Transaksi ini akan masuk approval <strong>Asmen Finance</strong>.'
+            '<i class="fas fa-bolt mr-1" style="color:#b45309;"></i> <strong>Non-Budget:</strong> Wajib approval <strong>Asmen Finance</strong>.'
         ).show();
         return;
     }

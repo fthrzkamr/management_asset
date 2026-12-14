@@ -160,7 +160,7 @@ $sel = (float)$opname['selisih'];
                                     <div class="d-flex flex-wrap align-items-center" style="gap:8px;">
                                         <strong class="text-success font-monospace"><?= htmlspecialchars($opname['mutasi_no_upload']) ?></strong>
                                         <?php if (!empty($opname['id_mutasi_upload'])): ?>
-                                        <button type="button" class="btn btn-xs btn-outline-primary font-weight-bold py-0 px-2" style="font-size:12px;" onclick="openMutasiDetailModal(<?= (int)$opname['id_mutasi_upload'] ?>, '<?= htmlspecialchars($opname['tanggal_opname']) ?>')">
+                                        <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold py-0 px-2" style="font-size:12px;" onclick="openMutasiDetailModal(<?= (int)$opname['id_mutasi_upload'] ?>, '<?= htmlspecialchars($opname['tanggal_opname']) ?>')">
                                             <i class="fas fa-list-alt mr-1"></i> Lihat Rincian Mutasi
                                         </button>
                                         <?php endif; ?>

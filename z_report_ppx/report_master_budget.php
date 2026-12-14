@@ -208,7 +208,7 @@ rsort($list_tahun);
                                     Rp <?= number_format((float)$r['total_pengajuan_terhubung'], 0, ',', '.') ?>
                                     <div class="small text-muted"><?= (int)$r['jml_pengajuan'] ?> paket</div>
                                 </td>
-                                <td class="text-right text-warning font-weight-bold">Rp <?= number_format((float)$r['total_realisasi_terpakai'], 0, ',', '.') ?></td>
+                                <td class="text-right font-weight-bold" style="color:#b45309;">Rp <?= number_format((float)$r['total_realisasi_terpakai'], 0, ',', '.') ?></td>
                                 <td class="text-right font-weight-bold text-success">Rp <?= number_format((float)$r['balance'], 0, ',', '.') ?></td>
                                 <td><?= htmlspecialchars($r['creator_name'] ?: ($r['created_by'] ?: '-')) ?></td>
                             </tr>
