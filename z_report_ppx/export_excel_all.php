@@ -9,18 +9,21 @@ if (!$auth->isLoggedIn()) {
 }
 $auth->requirePermission('report_ppx_all', 'read');
 
-$filter_bulan = isset($_GET['bulan']) ? $_GET['bulan'] : date('m');
-$filter_tahun = isset($_GET['tahun']) ? $_GET['tahun'] : date('Y');
-$filter_cabang = isset($_GET['cabang']) ? $_GET['cabang'] : '';
-$filter_type = isset($_GET['request_type']) ? $_GET['request_type'] : '';
+$filter_bulan  = isset($_GET['bulan']) ? trim($_GET['bulan']) : date('m');
+$filter_tahun  = isset($_GET['tahun']) ? trim($_GET['tahun']) : date('Y');
+$filter_cabang = isset($_GET['cabang']) ? trim($_GET['cabang']) : '';
+$filter_type   = isset($_GET['request_type']) ? trim($_GET['request_type']) : '';
+$filter_status = isset($_GET['status']) ? trim($_GET['status']) : 'approved';
 
-$where_clauses = [
-    "MONTH(pr.tanggal_pengajuan) = ?",
-    "YEAR(pr.tanggal_pengajuan) = ?",
-    "pr.status NOT IN ('Draft', 'Leader', 'Kacab', 'Revisi', 'Ditolak')"
-];
-$params = [$filter_bulan, $filter_tahun];
-$types = "ss";
+$where_clauses = ["YEAR(pr.tanggal_pengajuan) = ?"];
+$params = [intval($filter_tahun)];
+$types = "i";
+
+if ($filter_bulan !== '' && $filter_bulan !== 'all') {
+    $where_clauses[] = "MONTH(pr.tanggal_pengajuan) = ?";
+    $params[] = intval($filter_bulan);
+    $types .= "i";
+}
 
 if (!empty($filter_cabang)) {
     $where_clauses[] = "pr.cabang = ?";
@@ -31,6 +34,16 @@ if (!empty($filter_cabang)) {
 if (!empty($filter_type)) {
     $where_clauses[] = "pr.request_type = ?";
     $params[] = $filter_type;
+    $types .= "s";
+}
+
+if ($filter_status === 'approved') {
+    $where_clauses[] = "pr.status IN ('Manager', 'Finance', 'Direktur', 'Uang Muka', 'Done', 'Selesai')";
+} elseif ($filter_status === 'pending') {
+    $where_clauses[] = "pr.status IN ('Draft', 'Leader', 'HR', 'Operasional', 'Kacab', 'Asmen Finance')";
+} elseif ($filter_status !== 'all' && !empty($filter_status)) {
+    $where_clauses[] = "pr.status = ?";
+    $params[] = $filter_status;
     $types .= "s";
 }
 
@@ -97,8 +110,9 @@ echo "\xEF\xBB\xBF"; // UTF-8 BOM
     <div style="text-align: center; font-weight: bold;">DF GROUP</div>
     <div style="text-align: center; margin-bottom: 10px;">
         Periode: <?= $filter_bulan ?> / <?= $filter_tahun ?> 
-        | Cabang: <?= !empty($filter_cabang) ? $filter_cabang : 'Semua Cabang' ?>
-        | Tipe: <?= !empty($filter_type) ? $filter_type : 'Semua Tipe' ?>
+        | Cabang: <?= !empty($filter_cabang) ? htmlspecialchars($filter_cabang) : 'Semua Cabang' ?>
+        | Tipe: <?= !empty($filter_type) ? htmlspecialchars($filter_type) : 'Semua Tipe' ?>
+        | Status: <?= htmlspecialchars($filter_status) ?>
     </div>
 
     <table>
@@ -128,9 +142,34 @@ echo "\xEF\xBB\xBF"; // UTF-8 BOM
             foreach ($requests as $row): 
                 $items = $details[$row['no_ppx']] ?? [];
                 $rowcount = count($items);
-                if ($rowcount == 0) continue; // Skip if no items
+                if ($rowcount == 0):
+                    $nom_hdr = (float)preg_replace('/[^0-9.\-]/', '', (string)($row['nominal_ppx'] ?? '0'));
+                ?>
+                <tr>
+                    <td class="text-center"><?= $no++ ?></td>
+                    <td><?= htmlspecialchars($row['no_ppx']) ?></td>
+                    <td class="text-center"><?= date('d/m/Y', strtotime($row['tanggal_pengajuan'])) ?></td>
+                    <td class="text-center"><?= htmlspecialchars($row['request_type']) ?></td>
+                    <td><?= htmlspecialchars($row['cabang']) ?></td>
+                    <td><?= htmlspecialchars($row['nama_pic']) ?></td>
+                    <td><?= htmlspecialchars($row['nama_divisi'] ?? '-') ?></td>
+                    <td>-</td>
+                    <td class="text-center">1</td>
+                    <td class="text-center">-</td>
+                    <td class="text-center">-</td>
+                    <td class="text-center">-</td>
+                    <td class="text-right"><?= number_format($nom_hdr, 0, '', '') ?></td>
+                    <td class="text-right"><?= number_format($nom_hdr, 0, '', '') ?></td>
+                    <td class="text-center"><?= htmlspecialchars($row['status']) ?></td>
+                    <td><?= htmlspecialchars($row['nama_pengaju'] ?? '-') ?></td>
+                </tr>
+                <?php
+                    continue;
+                endif;
                 
                 foreach ($items as $index => $item):
+                    $h_sat = (float)($item['harga_satuan'] ?? 0);
+                    $t_hrg = (float)($item['total_harga'] ?? 0);
             ?>
                 <tr>
                     <?php if ($index === 0): ?>
@@ -144,22 +183,25 @@ echo "\xEF\xBB\xBF"; // UTF-8 BOM
                     <?php endif; ?>
                     
                     <td><?= htmlspecialchars($item['rincian']) ?></td>
-                    <td class="text-center"><?= $item['jumlah'] ?></td>
+                    <td class="text-center"><?= (int)($item['jumlah'] ?? 0) ?></td>
                     <td class="text-center"><?= htmlspecialchars($item['satuan'] ?? '-') ?></td>
                     <td class="text-center"><?= htmlspecialchars($item['jumlah_hari'] ?? '-') ?></td>
                     <td class="text-center"><?= htmlspecialchars($item['jumlah_minggu'] ?? '-') ?></td>
-                    <td class="text-right"><?= number_format($item['harga_satuan'], 0, '', '') ?></td>
-                    <td class="text-right"><?= number_format($item['total_harga'], 0, '', '') ?></td>
+                    <td class="text-right"><?= number_format($h_sat, 0, '', '') ?></td>
+                    <td class="text-right"><?= number_format($t_hrg, 0, '', '') ?></td>
                     
                     <?php if ($index === 0): ?>
                         <td class="text-center" rowspan="<?= $rowcount ?>"><?= htmlspecialchars($row['status']) ?></td>
-                        <td rowspan="<?= $rowcount ?>"><?= htmlspecialchars($row['nama_pengaju']) ?></td>
+                        <td rowspan="<?= $rowcount ?>"><?= htmlspecialchars($row['nama_pengaju'] ?? '-') ?></td>
                     <?php endif; ?>
                 </tr>
             <?php 
                 endforeach;
             endforeach; 
+            if (empty($requests)):
             ?>
+            <tr><td colspan="16" class="text-center">Tidak ada data pada filter ini</td></tr>
+            <?php endif; ?>
         </tbody>
     </table>
 </body>

@@ -42,8 +42,8 @@ $auth->requirePermission('approval_ppx_manager', 'approve');
     )";
     
     // Query dengan filter flow_type:
-    // - Tampilkan flow 'pusat' (HR/IT/GA → GA → Manager Finance)
-    // - Tampilkan flow 'finance_ap' (Finance AP → Manager Finance)
+    // - Tampilkan flow 'pusat' (HR/IT/GA â†’ GA â†’ Manager Finance)
+    // - Tampilkan flow 'finance_ap' (Finance AP â†’ Manager Finance)
     // - Tampilkan flow 'cabang' HANYA jika cabang tidak punya Kacab
     $query = "SELECT 
         pr.no_ppx,
@@ -173,7 +173,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                         <div class="col-md-12">
                             <h3 class="page-title mb-2">Dashboard Approval Pengajuan PPX (Manager Finance)</h3>
                             <ul class="breadcrumb mb-2">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item active">Approval Pengajuan PPX (Manager Finance)</li>
                             </ul>
 

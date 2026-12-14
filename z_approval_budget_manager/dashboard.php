@@ -187,19 +187,9 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                                                     </td>
                                                     <td>
                                                         <!-- Hanya tombol Detail — approval dilakukan dari halaman detail -->
-                                                        <a href="detail.php?id=<?= $row['id_budget'] ?>" class="btn btn-outline-info btn-sm" title="Lihat Detail">
-                                                            <i class="fas fa-eye fa-xs"></i>
+                                                        <a href="detail.php?id=<?= $row['id_budget'] ?>" class="btn btn-outline-info btn-sm font-weight-bold" title="Lihat Detail">
+                                                            <i class="fas fa-eye mr-1"></i> Detail
                                                         </a>
-                                                        <?php if ($row['status'] === 'Manager Finance'): ?>
-                                                        <a href="process_approve.php?id=<?= $row['id_budget'] ?>&action=approve"
-                                                           class="btn btn-success btn-sm" title="Setujui">
-                                                            <i class="fas fa-check fa-xs"></i>
-                                                        </a>
-                                                        <a href="process_approve.php?id=<?= $row['id_budget'] ?>&action=reject"
-                                                           class="btn btn-danger btn-sm" title="Tolak">
-                                                            <i class="fas fa-times fa-xs"></i>
-                                                        </a>
-                                                        <?php endif; ?>
                                                     </td>
                                                 </tr>
                                                 <?php endwhile; endif; ?>
@@ -254,8 +244,8 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                                         <td><?= htmlspecialchars($row['creator_cabang']) ?></td>
                                         <td><?= date('d/m/Y',strtotime($row['created_at'])) ?></td>
                                         <td>
-                                            <a href="process_approve.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-outline-info" title="Lihat Detail">
-                                                <i class="fas fa-eye"></i>
+                                            <a href="detail.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-outline-info font-weight-bold" title="Lihat Detail">
+                                                <i class="fas fa-eye mr-1"></i> Detail
                                             </a>
                                         </td>
                                     </tr>

@@ -325,9 +325,6 @@ while ($row = mysqli_fetch_assoc($result_cabang)) {
         </div>
     </div>
 
-    <script src="../assets/plugins/jquery/jquery.min.js"></script>
-    <script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-
     <script>
         function togglePassword(id) {
             var passwordInput = document.getElementById(id);

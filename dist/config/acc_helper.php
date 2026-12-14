@@ -83,12 +83,69 @@ if (!function_exists('init_acc_fase3_db')) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
         @mysqli_query($conn, $sql_mut);
 
+        // 3b. Tables acc_mutasi_upload & acc_mutasi_upload_detail (Upload Mutasi Rekening Excel/CSV per Akun Kas/Bank COA & Rentang Waktu)
+        $sql_mut_up = "CREATE TABLE IF NOT EXISTS acc_mutasi_upload (
+            id_upload INT(11) NOT NULL AUTO_INCREMENT,
+            no_upload VARCHAR(50) NOT NULL UNIQUE,
+            id_coa INT(11) NULL,
+            id_cabang_ppx INT(11) NOT NULL DEFAULT 0,
+            nama_kas_cabang VARCHAR(150) NOT NULL,
+            periode_awal DATE NOT NULL,
+            periode_akhir DATE NOT NULL,
+            judul_mutasi VARCHAR(150) NULL,
+            nomor_rekening VARCHAR(100) NULL,
+            nama_bank VARCHAR(100) NULL,
+            cabang_bank VARCHAR(100) NULL,
+            atas_nama VARCHAR(150) NULL,
+            peruntukan VARCHAR(255) NULL,
+            file_name VARCHAR(255) NOT NULL,
+            original_file_name VARCHAR(255) NOT NULL,
+            total_rows INT(11) NOT NULL DEFAULT 0,
+            total_masuk DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            total_keluar DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            saldo_akhir DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            created_by INT(11) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_upload),
+            KEY (id_coa),
+            KEY (id_cabang_ppx),
+            KEY (periode_awal),
+            KEY (periode_akhir)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
+        @mysqli_query($conn, $sql_mut_up);
+
+        // Migrasi kolom id_coa pada acc_mutasi_upload jika tabel sudah ada sebelumnya
+        $chk_mu_coa = @mysqli_query($conn, "SHOW COLUMNS FROM acc_mutasi_upload LIKE 'id_coa'");
+        if ($chk_mu_coa && mysqli_num_rows($chk_mu_coa) === 0) {
+            @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload ADD COLUMN id_coa INT(11) NULL AFTER no_upload, ADD KEY idx_mutasi_coa (id_coa)");
+            @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload MODIFY COLUMN id_cabang_ppx INT(11) NOT NULL DEFAULT 0");
+            @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload MODIFY COLUMN nama_kas_cabang VARCHAR(150) NOT NULL");
+        }
+
+        $sql_mut_up_det = "CREATE TABLE IF NOT EXISTS acc_mutasi_upload_detail (
+            id_detail INT(11) NOT NULL AUTO_INCREMENT,
+            id_upload INT(11) NOT NULL,
+            no_urut INT(11) NOT NULL DEFAULT 0,
+            tanggal_raw VARCHAR(50) NULL,
+            tanggal DATE NULL,
+            uang_masuk DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            uang_keluar DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            saldo_bank DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+            keterangan TEXT NULL,
+            bulan VARCHAR(50) NULL,
+            PRIMARY KEY (id_detail),
+            KEY idx_upload (id_upload),
+            KEY idx_tanggal (tanggal)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
+        @mysqli_query($conn, $sql_mut_up_det);
+
         // 4. Table acc_cash_opname (Cash Opname Mingguan)
         $sql_co = "CREATE TABLE IF NOT EXISTS acc_cash_opname (
             id_opname INT(11) NOT NULL AUTO_INCREMENT,
             no_opname VARCHAR(50) NOT NULL UNIQUE,
             id_cabang_ppx INT(11) NOT NULL,
             id_coa_kas INT(11) NULL,
+            id_mutasi_upload INT(11) NULL,
             tanggal_opname DATE NOT NULL,
             periode_minggu VARCHAR(50) NOT NULL,
             saldo_buku DECIMAL(15,2) NOT NULL DEFAULT 0.00,
@@ -109,9 +166,15 @@ if (!function_exists('init_acc_fase3_db')) {
             KEY (id_cabang_ppx),
             KEY (tanggal_opname),
             KEY (id_coa_kas),
+            KEY (id_mutasi_upload),
             KEY (id_jurnal_penyesuaian)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
         @mysqli_query($conn, $sql_co);
+
+        $chk_co_mut = @mysqli_query($conn, "SHOW COLUMNS FROM acc_cash_opname LIKE 'id_mutasi_upload'");
+        if ($chk_co_mut && mysqli_num_rows($chk_co_mut) === 0) {
+            @mysqli_query($conn, "ALTER TABLE acc_cash_opname ADD COLUMN id_mutasi_upload INT(11) NULL AFTER id_coa_kas, ADD KEY idx_co_mutasi_upload (id_mutasi_upload)");
+        }
 
         // 5. Table acc_jurnal_header (Header Jurnal Umum / Otomatis)
         $sql_jh = "CREATE TABLE IF NOT EXISTS acc_jurnal_header (
@@ -463,14 +526,15 @@ function acc_find_kas_coa($conn, $id_cabang_ppx = null, $kode_cabang = '') {
 function acc_post_bkk_journal($conn, $id_real_detail) {
     $q = mysqli_query($conn, "
         SELECT rd.*, mb.budget_name, mb.id_budget, u.id_cabang, mc.nama_cabang, pmc.kode_cabang AS ppx_kode,
-               mbd.rincian AS nama_item, bc.category_name, bc.category_code
+               COALESCE(mbd.rincian, CONCAT('Non-Budget: ', COALESCE(bc.category_name, 'Lainnya'))) AS nama_item,
+               bc.category_name, bc.category_code
         FROM ppx_realisasi_detail2 rd
         JOIN ppx_monthly_budget mb ON rd.id_budget = mb.id_budget
         JOIN user_dfm u ON mb.created_by = u.id_user
         LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
         LEFT JOIN ppx_master_cabang pmc ON (pmc.id_cabang_asset = u.id_cabang OR pmc.nama_cabang = mc.nama_cabang)
         LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
-        LEFT JOIN ppx_budget_category bc ON mbd.id_category = bc.id_category
+        LEFT JOIN ppx_budget_category bc ON COALESCE(mbd.id_category, rd.id_category_non_budget) = bc.id_category
         WHERE rd.id_real_detail = " . (int)$id_real_detail . " LIMIT 1
     ");
     if (!$q || mysqli_num_rows($q) === 0) return false;
@@ -551,17 +615,19 @@ function acc_post_bkm_journal($conn, $id_real_detail) {
         if ($qfb && $rfb = mysqli_fetch_assoc($qfb)) $id_coa_kredit = (int)$rfb['id_coa'];
     }
 
+    $bkm_kat_label = !empty($r['bkm_kategori']) ? "[{$r['bkm_kategori']}] " : '';
+    $ppx_ref_label = !empty($r['no_ppx_ref']) ? " (Ref: {$r['no_ppx_ref']})" : '';
     $header = [
         'tipe_jurnal'    => 'BKM',
         'tanggal_jurnal' => $r['tanggal_realisasi'] ?: date('Y-m-d'),
         'referensi_no'   => $r['no_realisasi'],
-        'keterangan'     => "Penerimaan BKM {$r['no_realisasi']} - {$r['keperluan']} ({$r['dibayar_kepada']})",
+        'keterangan'     => "Penerimaan BKM {$bkm_kat_label}{$r['no_realisasi']}{$ppx_ref_label} - {$r['keperluan']} ({$r['dibayar_kepada']})",
         'created_by'     => $r['approved_by'] ?: ($_SESSION['id_user'] ?? 1),
     ];
 
     $details = [
         ['id_coa' => $id_coa_kas,    'posisi' => 'Debit',  'nominal' => $nom, 'memo' => "Kas Cabang {$kode_cab}"],
-        ['id_coa' => $id_coa_kredit, 'posisi' => 'Kredit', 'nominal' => $nom, 'memo' => "Pengembalian: " . ($r['keperluan'] ?: $r['nama_item'])],
+        ['id_coa' => $id_coa_kredit, 'posisi' => 'Kredit', 'nominal' => $nom, 'memo' => (!empty($r['bkm_kategori']) ? "Penerimaan {$r['bkm_kategori']}: " : "Pengembalian: ") . ($r['keperluan'] ?: ($r['nama_item'] ?: 'Kas Masuk'))],
     ];
 
     $res = acc_create_jurnal($conn, $header, $details);

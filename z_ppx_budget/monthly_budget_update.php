@@ -82,12 +82,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception("Budget yang sudah disetujui/aktif tidak dapat diubah");
         }
         
+        // Sinkronkan budget_type: hanya "Kas Besar BCA" yang masuk ke tab Anggaran Besar ('besar');
+        // tipe lain termasuk "Kas Besar Jakarta" masuk ke Anggaran Biasa ('biasa').
+        $budget_type = ($tipe_anggaran !== '')
+            ? ((strcasecmp($tipe_anggaran, 'Kas Besar BCA') === 0) ? 'besar' : 'biasa')
+            : ($current_budget['budget_type'] ?: 'biasa');
+
         // For Draft action, allow empty items (partial save)
         if ($submitted_action === 'draft' && empty($items)) {
             // Update header only, no items required
-            $update_budget = "UPDATE ppx_monthly_budget SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ? WHERE id_budget = ?";
+            $update_budget = "UPDATE ppx_monthly_budget SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ?, budget_type = ? WHERE id_budget = ?";
             $stmt = mysqli_prepare($conn, $update_budget);
-            mysqli_stmt_bind_param($stmt, 'ssssi', $budget_name, $status, $notes, $tipe_anggaran, $id_budget);
+            mysqli_stmt_bind_param($stmt, 'sssssi', $budget_name, $status, $notes, $tipe_anggaran, $budget_type, $id_budget);
             if (!mysqli_stmt_execute($stmt)) throw new Exception("Gagal update budget: " . mysqli_error($conn));
             mysqli_commit($conn);
             header("Location: monthly_budget_edit.php?id=$id_budget&success=Draft berhasil disimpan");
@@ -194,27 +200,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Update budget header
         if ($file_excel !== '') {
             $update_budget = "UPDATE ppx_monthly_budget 
-                             SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ?,
+                             SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ?, budget_type = ?,
                                  total_allocation = ?, total_remaining = ?, master_allocation = ?, file_excel = ?
                              WHERE id_budget = ?";
             $stmt = mysqli_prepare($conn, $update_budget);
             if (!$stmt) {
                 throw new Exception("Gagal prepare update budget: " . mysqli_error($conn));
             }
-            mysqli_stmt_bind_param($stmt, 'ssssdddsi', 
-                $budget_name, $status, $notes, $tipe_anggaran,
+            mysqli_stmt_bind_param($stmt, 'sssssdddsi', 
+                $budget_name, $status, $notes, $tipe_anggaran, $budget_type,
                 $total_allocation, $total_allocation, $total_allocation, $file_excel, $id_budget);
         } else {
             $update_budget = "UPDATE ppx_monthly_budget 
-                             SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ?,
+                             SET budget_name = ?, status = ?, notes = ?, tipe_anggaran = ?, budget_type = ?,
                                  total_allocation = ?, total_remaining = ?, master_allocation = ?
                              WHERE id_budget = ?";
             $stmt = mysqli_prepare($conn, $update_budget);
             if (!$stmt) {
                 throw new Exception("Gagal prepare update budget: " . mysqli_error($conn));
             }
-            mysqli_stmt_bind_param($stmt, 'ssssdddi', 
-                $budget_name, $status, $notes, $tipe_anggaran,
+            mysqli_stmt_bind_param($stmt, 'sssssdddi', 
+                $budget_name, $status, $notes, $tipe_anggaran, $budget_type,
                 $total_allocation, $total_allocation, $total_allocation, $id_budget);
         }
         

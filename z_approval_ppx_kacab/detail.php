@@ -150,6 +150,7 @@ $result_detail = mysqli_query($conn, $query_detail);
                             </div>
                         </div>
                     </div>
+                </div>
 
                 <div class="card">
                     <div class="card-header">
@@ -235,8 +236,6 @@ $result_detail = mysqli_query($conn, $query_detail);
                 <?php endif; ?>
 
             </div>
-        </div>
         <?php include __DIR__ . '/../layouts/footer.php'; ?>
-    </div>
 </body>
 </html>

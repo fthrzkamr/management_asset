@@ -15,18 +15,62 @@ if (!$auth->isLoggedIn()) {
 // Cek permission report_ppx read
 $auth->requirePermission('report_ppx', 'read');
 
-// Label Status
+// Label Status Alur Approval & Anggaran Terkini
 $status_labels = [
-    'Leader'   => 'Leader',
-    'Kacab'    => 'Kepala Cabang',
-    'Manager'  => 'Manager Finance',
-    'Finance'  => 'GA (General Affairs)',
-    'Direktur' => 'Direktur',
-    'Selesai'  => 'Selesai',
-    'Uang Muka' => 'Uang Muka',
-    'Revisi'   => 'Revisi',
-    'Ditolak'  => 'Ditolak'
+    'Draft'                 => 'Draft',
+    'Pending'               => 'Menunggu Approval',
+    'Leader'                => 'Menunggu Leader',
+    'Asmen'                 => 'Menunggu Asmen',
+    'Asmen Finance'         => 'Menunggu Asmen Finance',
+    'Kacab'                 => 'Menunggu Kacab',
+    'Manager'               => 'Menunggu Manager',
+    'Manager Finance'       => 'Menunggu Manager Finance',
+    'Manager Operasional'   => 'Menunggu Manajer Ops',
+    'Finance'               => 'Menunggu Finance',
+    'Finance (Realisasi)'   => 'Menunggu Realisasi Finance',
+    'Direktur'              => 'Menunggu Direktur',
+    'Active'                => 'Aktif',
+    'Aktif'                 => 'Aktif',
+    'Closed'                => 'Selesai / Tutup Buku',
+    'Selesai'               => 'Selesai',
+    'Archived'              => 'Diarsipkan',
+    'Uang Muka'             => 'Uang Muka',
+    'Revisi'                => 'Revisi',
+    'Rejected'              => 'Ditolak',
+    'Ditolak'               => 'Ditolak'
 ];
+
+// Helper Badge Status
+function getBudgetStatusBadge($status, $status_labels) {
+    $label = htmlspecialchars($status_labels[$status] ?? $status);
+    $badge_class = 'secondary';
+    switch ($status) {
+        case 'Active':
+        case 'Aktif':
+            $badge_class = 'success';
+            break;
+        case 'Closed':
+        case 'Selesai':
+        case 'Archived':
+            $badge_class = 'info';
+            break;
+        case 'Revisi':
+            $badge_class = 'warning';
+            break;
+        case 'Rejected':
+        case 'Ditolak':
+            $badge_class = 'danger';
+            break;
+        case 'Draft':
+            $badge_class = 'secondary';
+            break;
+        default:
+            // Sedang di tahap approval
+            $badge_class = 'primary';
+            break;
+    }
+    return "<span class=\"badge badge-{$badge_class} badge-status\">{$label}</span>";
+}
 
 // Label Bulan
 $daftar_bulan = [
@@ -35,41 +79,82 @@ $daftar_bulan = [
     '09' => 'September', '10' => 'Oktober', '11' => 'November', '12' => 'Desember'
 ];
 
-// Ambil parameter filter bulan, tahun, cabang
-$filter_bulan = isset($_GET['bulan']) ? $_GET['bulan'] : date('m');
-$filter_tahun = isset($_GET['tahun']) ? $_GET['tahun'] : date('Y');
-$filter_cabang = isset($_GET['cabang']) ? $_GET['cabang'] : '';
+// Ambil parameter filter
+$filter_bulan  = isset($_GET['bulan']) ? trim($_GET['bulan']) : date('m');
+$filter_tahun  = isset($_GET['tahun']) ? trim($_GET['tahun']) : date('Y');
+$filter_cabang = isset($_GET['cabang']) ? trim($_GET['cabang']) : '';
+$filter_tipe   = isset($_GET['tipe_anggaran']) ? trim($_GET['tipe_anggaran']) : '';
+$filter_status = isset($_GET['status']) ? trim($_GET['status']) : 'approved'; // Default: Disetujui / Aktif
 
-// Build Where Clause
-// Data yang tampil: harus sesuai bulan & tahun dari tanggal pengajuan,
-// JIKA kosong maka default bulan/tahun berjalan.
-// Kondisi UTAMA: status BUKAN 'Leader', 'Kacab', 'Revisi', atau 'Ditolak'.
-// Artinya yg tampil adalah yang sudah disetujui Kacab/Asmen/Manager (dan sudah masuk ke status Manager, Finance, Direktur, Selesai, Uang Muka).
-$where_clauses = [
-    "pmb.period_month = ?",
-    "pmb.period_year = ?",
-    "pmb.status NOT IN ('Leader', 'Kacab', 'Revisi', 'Ditolak')"
-];
-$params = [$filter_bulan, $filter_tahun];
-$types = "ss";
+// Build WHERE Clause
+$where_clauses = ["pmb.period_year = ?"];
+$params = [intval($filter_tahun)];
+$types = "i";
 
+if ($filter_bulan !== '' && $filter_bulan !== 'all') {
+    $where_clauses[] = "pmb.period_month = ?";
+    $params[] = intval($filter_bulan);
+    $types .= "i";
+}
+
+// Filter Cabang
 if (!empty($filter_cabang)) {
     $where_clauses[] = "u.id_cabang = (SELECT id_cabang FROM master_cabang WHERE nama_cabang = ? LIMIT 1)";
     $params[] = $filter_cabang;
     $types .= "s";
 }
 
+// Filter Tipe Anggaran (Anggaran Biasa / Anggaran Besar / Tipe spesifik)
+if ($filter_tipe === 'Anggaran Biasa') {
+    $where_clauses[] = "(pmb.budget_type = 'biasa' OR pmb.budget_type IS NULL)";
+} elseif ($filter_tipe === 'Anggaran Besar') {
+    $where_clauses[] = "pmb.budget_type = 'besar'";
+} elseif (!empty($filter_tipe)) {
+    $where_clauses[] = "pmb.tipe_anggaran = ?";
+    $params[] = $filter_tipe;
+    $types .= "s";
+}
+
+// Filter Status
+if ($filter_status === 'approved') {
+    // Anggaran yang sudah disetujui / aktif siap realisasi atau telah selesai
+    $where_clauses[] = "pmb.status IN ('Active', 'Aktif', 'Closed', 'Selesai', 'Archived', 'Finance (Realisasi)')";
+} elseif ($filter_status === 'pending') {
+    // Menunggu tahap approval
+    $where_clauses[] = "pmb.status IN ('Draft', 'Pending', 'Kacab', 'Asmen', 'Asmen Finance', 'Manager', 'Manager Finance', 'Manager Operasional', 'Finance', 'Direktur')";
+} elseif ($filter_status !== 'all' && !empty($filter_status)) {
+    $where_clauses[] = "pmb.status = ?";
+    $params[] = $filter_status;
+    $types .= "s";
+}
+
 $where_sql = implode(" AND ", $where_clauses);
 
 $query = "SELECT 
+    pmb.id_budget,
     pmb.id_budget AS no_ppx,
+    pmb.budget_name,
     pmb.created_at AS tanggal_pengajuan,
     pmb.tipe_anggaran,
     u.nama_user AS nama_pic,
     d.nama_divisi,
     c.nama_cabang AS cabang,
     pmb.status,
-    pmb.total_allocation AS nominal_ppx,
+    pmb.budget_type,
+    pmb.total_allocation,
+    pmb.approved_allocation,
+    pmb.master_id,
+    pmb.master_allocation,
+    pmb.master_allocated,
+    CASE
+        WHEN pmb.master_id IS NOT NULL AND pmb.master_id <> '' AND pmb.master_allocation > 0 THEN pmb.master_allocation
+        ELSE COALESCE(NULLIF(pmb.approved_allocation, 0), pmb.total_allocation)
+    END AS effective_allocation,
+    COALESCE(pmb.total_used, 0) AS total_used,
+    (CASE
+        WHEN pmb.master_id IS NOT NULL AND pmb.master_id <> '' AND pmb.master_allocation > 0 THEN pmb.master_allocation
+        ELSE COALESCE(NULLIF(pmb.approved_allocation, 0), pmb.total_allocation)
+    END - COALESCE(pmb.total_used, 0)) AS total_remaining,
     pmb.file_excel
 FROM ppx_monthly_budget pmb
 LEFT JOIN user_dfm u ON pmb.created_by = u.id_user
@@ -83,12 +168,7 @@ if (!$stmt) {
     die("Query Error: " . mysqli_error($conn));
 }
 
-if (!empty($filter_cabang)) {
-    mysqli_stmt_bind_param($stmt, "sss", $filter_bulan, $filter_tahun, $filter_cabang);
-} else {
-    mysqli_stmt_bind_param($stmt, "ss", $filter_bulan, $filter_tahun);
-}
-
+mysqli_stmt_bind_param($stmt, $types, ...$params);
 mysqli_stmt_execute($stmt);
 $result = mysqli_stmt_get_result($stmt);
 
@@ -100,14 +180,19 @@ $cabang_result = mysqli_query($conn, $cabang_query);
 $tahun_query = "SELECT DISTINCT period_year as tahun FROM ppx_monthly_budget ORDER BY tahun DESC";
 $tahun_result = mysqli_query($conn, $tahun_query);
 $list_tahun = [];
-while($t = mysqli_fetch_assoc($tahun_result)) {
-    if($t['tahun']) $list_tahun[] = $t['tahun'];
+if ($tahun_result) {
+    while($t = mysqli_fetch_assoc($tahun_result)) {
+        if($t['tahun']) $list_tahun[] = $t['tahun'];
+    }
 }
-if(!in_array(date('Y'), $list_tahun)){
-    $list_tahun[] = date('Y');
-    rsort($list_tahun);
+if(!in_array((int)date('Y'), $list_tahun)){
+    $list_tahun[] = (int)date('Y');
 }
-
+if(!in_array((int)date('Y') + 1, $list_tahun)){
+    $list_tahun[] = (int)date('Y') + 1;
+}
+$list_tahun = array_values(array_unique(array_map('intval', $list_tahun)));
+rsort($list_tahun);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -115,23 +200,20 @@ if(!in_array(date('Y'), $list_tahun)){
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Report PPX Semua Cabang</title>
+    <title>Report PPX Semua Cabang - DF GROUP</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
 
-    <?php
-    $layout_dir = realpath(__DIR__ . '/../layouts');
-    if ($layout_dir && file_exists($layout_dir . '/header_css.php')) {
-        include $layout_dir . '/header_css.php';
-    }
-    ?>
-
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="https://cdn.datatables.net/1.10.24/css/dataTables.bootstrap4.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="../assets/plugins/datatables/datatables.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" />
     <style>
         .badge-status {
             font-size: 0.8rem;
             padding: 5px 10px;
+        }
+        .badge-anggaran-besar {
+            background-color: #6f42c1;
+            color: #fff;
         }
     </style>
 </head>
@@ -139,9 +221,10 @@ if(!in_array(date('Y'), $list_tahun)){
 <body>
     <div class="main-wrapper">
         <?php
-        if ($layout_dir && file_exists($layout_dir . '/navbar.php')) {
-            include $layout_dir . '/navbar.php';
-        }
+    $layout_dir = realpath(__DIR__ . '/../layouts');
+    if ($layout_dir && file_exists($layout_dir . '/navbar.php')) {
+        include $layout_dir . '/navbar.php';
+    }
         ?>
 
         <div class="page-wrapper">
@@ -150,16 +233,15 @@ if(!in_array(date('Y'), $list_tahun)){
                 <div class="page-header">
                     <div class="row align-items-center">
                         <div class="col">
-                            <h3 class="page-title">Report</h3>
+                            <h3 class="page-title">Report PPX Semua Cabang (Anggaran Bulanan)</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
-                                <li class="breadcrumb-item active">Report</li>
+                                <li class="breadcrumb-item active">Laporan Anggaran Bulanan</li>
                             </ul>
                         </div>
                         <div class="col-auto">
-                            <!-- Button Export Excel diletakkan dalam form terpisah dengan JS onSubmit agar membaca checkbox terpilih -->
-                            <button type="button" class="btn btn-success btn-sm" id="btnExportPick">
-                                <i class="fas fa-file-excel fa-sm"></i> Export Excel
+                            <button type="button" class="btn btn-success btn-sm font-weight-bold" id="btnExportPick">
+                                <i class="fas fa-file-excel mr-1"></i> Export Excel
                             </button>
                         </div>
                     </div>
@@ -170,24 +252,25 @@ if(!in_array(date('Y'), $list_tahun)){
                     <div class="col-md-12">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0"><i class="fas fa-filter"></i> Filter Report (Approved Only)</h5>
+                                <h5 class="card-title mb-0"><i class="fas fa-filter mr-1"></i> Filter Laporan Anggaran</h5>
                             </div>
                             <div class="card-body">
                                 <form method="GET" action="dashboard.php">
                                     <div class="row align-items-end">
-                                        <div class="col-md-3">
+                                        <div class="col-md-2">
                                             <div class="form-group mb-0">
                                                 <label>Bulan</label>
                                                 <select class="form-control select2" name="bulan" required>
+                                                    <option value="all" <?= ($filter_bulan === 'all') ? 'selected' : '' ?>>-- Semua Bulan --</option>
                                                     <?php foreach ($daftar_bulan as $num => $name): ?>
-                                                        <option value="<?= $num ?>" <?= (str_pad($filter_bulan, 2, '0', STR_PAD_LEFT) === $num) ? 'selected' : '' ?>>
+                                                        <option value="<?= $num ?>" <?= ($filter_bulan !== 'all' && str_pad($filter_bulan, 2, '0', STR_PAD_LEFT) === $num) ? 'selected' : '' ?>>
                                                             <?= $name ?>
                                                         </option>
                                                     <?php endforeach; ?>
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-3">
+                                        <div class="col-md-2">
                                             <div class="form-group mb-0">
                                                 <label>Tahun</label>
                                                 <select class="form-control select2" name="tahun" required>
@@ -199,7 +282,7 @@ if(!in_array(date('Y'), $list_tahun)){
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-3">
+                                        <div class="col-md-2">
                                             <div class="form-group mb-0">
                                                 <label>Cabang</label>
                                                 <select class="form-control select2" name="cabang">
@@ -212,14 +295,43 @@ if(!in_array(date('Y'), $list_tahun)){
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-3">
-                                            <button type="submit" class="btn btn-primary d-inline-block mt-4"><i class="fas fa-search"></i> Tampilkan</button>
-                                            <a href="dashboard.php" class="btn btn-secondary d-inline-block mt-4"><i class="fas fa-sync"></i> Reset</a>
+                                        <div class="col-md-2">
+                                            <div class="form-group mb-0">
+                                                <label>Tipe Anggaran</label>
+                                                <select class="form-control select2" name="tipe_anggaran">
+                                                    <option value="">-- Semua Tipe --</option>
+                                                    <option value="Anggaran Biasa" <?= ($filter_tipe === 'Anggaran Biasa') ? 'selected' : '' ?>>Anggaran Biasa</option>
+                                                    <option value="Anggaran Besar" <?= ($filter_tipe === 'Anggaran Besar') ? 'selected' : '' ?>>Anggaran Besar</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <div class="form-group mb-0">
+                                                <label>Status</label>
+                                                <select class="form-control select2" name="status">
+                                                    <option value="approved" <?= ($filter_status === 'approved') ? 'selected' : '' ?>>Disetujui / Aktif (Default)</option>
+                                                    <option value="all" <?= ($filter_status === 'all') ? 'selected' : '' ?>>-- Semua Status --</option>
+                                                    <option value="pending" <?= ($filter_status === 'pending') ? 'selected' : '' ?>>Menunggu Approval</option>
+                                                    <option value="Asmen Finance" <?= ($filter_status === 'Asmen Finance') ? 'selected' : '' ?>>Asmen Finance</option>
+                                                    <option value="Kacab" <?= ($filter_status === 'Kacab') ? 'selected' : '' ?>>Kacab</option>
+                                                    <option value="Manager Finance" <?= ($filter_status === 'Manager Finance') ? 'selected' : '' ?>>Manager Finance</option>
+                                                    <option value="Manager Operasional" <?= ($filter_status === 'Manager Operasional') ? 'selected' : '' ?>>Manajer Ops</option>
+                                                    <option value="Finance (Realisasi)" <?= ($filter_status === 'Finance (Realisasi)') ? 'selected' : '' ?>>Realisasi Finance</option>
+                                                    <option value="Active" <?= ($filter_status === 'Active') ? 'selected' : '' ?>>Aktif</option>
+                                                    <option value="Closed" <?= ($filter_status === 'Closed') ? 'selected' : '' ?>>Selesai / Tutup Buku</option>
+                                                    <option value="Revisi" <?= ($filter_status === 'Revisi') ? 'selected' : '' ?>>Revisi</option>
+                                                    <option value="Rejected" <?= ($filter_status === 'Rejected') ? 'selected' : '' ?>>Ditolak</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-search mr-1"></i> Tampilkan</button>
+                                            <a href="dashboard.php" class="btn btn-secondary btn-block mt-2"><i class="fas fa-sync mr-1"></i> Reset</a>
                                         </div>
                                     </div>
                                     <div class="row mt-2">
                                         <div class="col-12 text-muted">
-                                            <small><i class="fas fa-info-circle"></i> Catatan: Data yang tampil hanya pengajuan yang sudah melewati tahap approval minimum (status saat ini telah disetujui Kacab / Asmen / diatasnya).</small>
+                                            <small><i class="fas fa-info-circle mr-1"></i> Filter default menampilkan anggaran yang telah disetujui / aktif. Gunakan pilihan Status untuk melihat data draft, pending, atau riwayat lainnya.</small>
                                         </div>
                                     </div>
                                 </form>
@@ -234,6 +346,8 @@ if(!in_array(date('Y'), $list_tahun)){
                     <input type="hidden" name="bulan" value="<?= htmlspecialchars($filter_bulan) ?>">
                     <input type="hidden" name="tahun" value="<?= htmlspecialchars($filter_tahun) ?>">
                     <input type="hidden" name="cabang" value="<?= htmlspecialchars($filter_cabang) ?>">
+                    <input type="hidden" name="tipe_anggaran" value="<?= htmlspecialchars($filter_tipe) ?>">
+                    <input type="hidden" name="status" value="<?= htmlspecialchars($filter_status) ?>">
 
                     <!-- Table Card -->
                     <div class="row mt-3">
@@ -241,20 +355,23 @@ if(!in_array(date('Y'), $list_tahun)){
                             <div class="card table-card">
                                 <div class="card-body">
                                     <div class="table-responsive">
-                                        <table class="table table-stripped table-hover" id="reportTable" style="width:100%">
+                                        <table class="table table-striped table-hover" id="reportTable" style="width:100%">
                                             <thead class="thead-light">
                                                 <tr>
-                                                    <th class="text-center" style="width: 50px;">
+                                                    <th class="text-center" style="width: 40px;">
                                                         <input type="checkbox" id="selectAllPicks"> All
                                                     </th>
-                                                    <th>No</th>
+                                                    <th style="width: 40px;">No</th>
                                                     <th>Tanggal</th>
                                                     <th>Cabang</th>
-                                                    <th>Tipe Anggaran</th>
+                                                    <th>Tipe</th>
+                                                    <th>Nama Budget</th>
                                                     <th>PIC</th>
                                                     <th>Divisi</th>
-                                                    <th>Nominal (Rp)</th>
-                                                    <th>Lampiran</th>
+                                                    <th class="text-right">Alokasi (Rp)</th>
+                                                    <th class="text-right">Terpakai (Rp)</th>
+                                                    <th class="text-right">Sisa (Rp)</th>
+                                                    <th class="text-center">Lampiran</th>
                                                     <th>Status</th>
                                                 </tr>
                                             </thead>
@@ -262,37 +379,42 @@ if(!in_array(date('Y'), $list_tahun)){
                                             <?php 
                                             $no = 1;
                                             while ($row = mysqli_fetch_assoc($result)): 
-                                                // Badge status color
-                                                $status_class = 'secondary';
-                                                switch ($row['status']) {
-                                                    case 'Selesai': $status_class = 'success'; break;
-                                                    case 'Ditolak': $status_class = 'danger'; break;
-                                                    case 'Revisi':  $status_class = 'warning'; break;
-                                                    case 'Uang Muka': $status_class = 'info'; break;
-                                                    default: $status_class = 'primary'; break; // Pending di approval
-                                                }
+                                                $isBesar = ($row['budget_type'] ?? '') === 'besar' || ($row['tipe_anggaran'] ?? '') === 'Anggaran Besar';
+                                                $badgeTipe = $isBesar ? 'badge-anggaran-besar' : 'badge-info';
                                             ?>
                                                 <tr>
                                                     <td class="text-center">
-                                                        <input type="checkbox" name="picked_ppx[]" value="<?= htmlspecialchars($row['no_ppx']) ?>" class="pick-checkbox">
+                                                        <input type="checkbox" name="picked_ppx[]" value="<?= htmlspecialchars($row['id_budget']) ?>" class="pick-checkbox">
                                                     </td>
                                                     <td><?= $no++ ?></td>
                                                     <td><?= date('d/m/Y', strtotime($row['tanggal_pengajuan'])) ?></td>
-                                                    <td><?= htmlspecialchars($row['cabang'] ?? '-') ?></td>
-                                                    <td><span class="badge badge-info"><?= htmlspecialchars($row['tipe_anggaran'] ?? '-') ?></span></td>
-                                                    <td><?= htmlspecialchars($row['nama_pic']) ?></td>
+                                                    <td><strong><?= htmlspecialchars($row['cabang'] ?? '-') ?></strong></td>
+                                                    <td><span class="badge <?= $badgeTipe ?>"><?= htmlspecialchars($row['tipe_anggaran'] ?? '-') ?></span></td>
+                                                    <td><?= htmlspecialchars($row['budget_name'] ?? 'Paket Anggaran #' . $row['id_budget']) ?></td>
+                                                    <td><?= htmlspecialchars($row['nama_pic'] ?? '-') ?></td>
                                                     <td><?= htmlspecialchars($row['nama_divisi'] ?? '-') ?></td>
-                                                    <td class="text-right">Rp <?= number_format($row['nominal_ppx'], 0, ',', '.') ?></td>
+                                                    <?php
+                                                        $is_bertahap_rep = !empty($row['master_id']) && (float)($row['master_allocation'] ?? 0) > 0
+                                                            && ((int)($row['master_allocated'] ?? 0) === 0 || (float)$row['master_allocation'] < ((float)$row['total_allocation'] - 0.01));
+                                                    ?>
+                                                    <td class="text-right font-weight-bold">
+                                                        Rp <?= number_format($row['effective_allocation'], 0, ',', '.') ?>
+                                                        <?php if ($is_bertahap_rep): ?>
+                                                            <small class="d-block text-warning font-weight-normal">Bertahap / Pagu Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td class="text-right text-danger">Rp <?= number_format($row['total_used'], 0, ',', '.') ?></td>
+                                                    <td class="text-right <?= $row['total_remaining'] < 0 ? 'text-danger' : 'text-success' ?> font-weight-bold">Rp <?= number_format($row['total_remaining'], 0, ',', '.') ?></td>
                                                     <td class="text-center">
                                                         <?php if (!empty($row['file_excel'])): ?>
-                                                            <a href="../uploads/ppx_excel/<?= htmlspecialchars($row['file_excel']) ?>" class="btn btn-outline-success btn-sm" download title="Download Excel">
+                                                            <a href="../uploads/ppx_excel/<?= htmlspecialchars($row['file_excel']) ?>" class="btn btn-outline-success btn-sm" download title="Download Lampiran Excel">
                                                                 <i class="fas fa-file-excel"></i>
                                                             </a>
                                                         <?php else: ?>
-                                                            <span class="text-muted"><small>N/A</small></span>
+                                                            <span class="text-muted"><small>-</small></span>
                                                         <?php endif; ?>
                                                     </td>
-                                                    <td><span class="badge badge-<?= $status_class ?> badge-status"><?= htmlspecialchars($status_labels[$row['status']] ?? $row['status']) ?></span></td>
+                                                    <td><?= getBudgetStatusBadge($row['status'], $status_labels) ?></td>
                                                 </tr>
                                             <?php endwhile; ?>
                                         </tbody>
@@ -314,8 +436,7 @@ if(!in_array(date('Y'), $list_tahun)){
     </div>
 
     <!-- Additional JS for DataTables and Select2 -->
-    <script src="https://cdn.datatables.net/1.10.24/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/1.10.24/js/dataTables.bootstrap4.min.js"></script>
+    <script src="../assets/plugins/datatables/datatables.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
     <script>
@@ -325,11 +446,10 @@ if(!in_array(date('Y'), $list_tahun)){
                 allowClear: true
             });
 
-            // Initialize DataTable specifically for this report table without conflicting with class '.datatable'
             $('#reportTable').DataTable({
-                "pageLength": 50,
+                "pageLength": 25,
                 "columnDefs": [
-                    { "orderable": false, "targets": 0 } // non-sortable target checkbox
+                    { "orderable": false, "targets": 0 }
                 ],
                 "language": {
                     "search": "Cari Cepat:",
@@ -337,6 +457,7 @@ if(!in_array(date('Y'), $list_tahun)){
                     "info": "Menampilkan _START_ sampai _END_ dari _TOTAL_ data",
                     "infoEmpty": "Menampilkan 0 sampai 0 dari 0 data",
                     "infoFiltered": "(difilter dari _MAX_ total data)",
+                    "emptyTable": "Tidak ada data anggaran pada periode / filter ini",
                     "paginate": {
                         "first": "Awal",
                         "last": "Akhir",
@@ -348,8 +469,6 @@ if(!in_array(date('Y'), $list_tahun)){
 
             // Feature Pick: Select All Checkboxes
             $('#selectAllPicks').on('click', function(){
-                // get the table instance to respect paginated rows as well if needed? No, standard click only checks current page.
-                // However, datatables specific function lets us check all:
                 var isChecked = $(this).prop('checked');
                 $('.pick-checkbox').prop('checked', isChecked);
             });
@@ -357,13 +476,17 @@ if(!in_array(date('Y'), $list_tahun)){
             // Handle Export Logic
             $('#btnExportPick').on('click', function(e){
                 e.preventDefault();
-                // Check if there's any checked box. If no, we submit standard form (export all by filter).
-                // If there are picked items, we submit them.
                 var checkedCount = $('.pick-checkbox:checked').length;
                 if (checkedCount === 0) {
-                    showConfirm("Anda belum memilih (Pick) satupun data. Ingin mengekspor SEMUA data pada Bulan/Cabang ini?", function() {
-                        $('#exportForm').submit();
-                    }, 'confirm');
+                    if (typeof showConfirm === 'function') {
+                        showConfirm("Anda belum memilih (Pick) satupun data. Ingin mengekspor SEMUA data pada filter ini?", function() {
+                            $('#exportForm').submit();
+                        }, 'confirm');
+                    } else {
+                        if (confirm("Anda belum memilih (Pick) satupun data. Ingin mengekspor SEMUA data pada filter ini?")) {
+                            $('#exportForm').submit();
+                        }
+                    }
                 } else {
                     $('#exportForm').submit();
                 }

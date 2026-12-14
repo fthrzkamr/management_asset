@@ -72,7 +72,7 @@ $total_biaya = mysqli_fetch_assoc($total_biaya_query)['total'] ?? 0;
                             <h3 class="page-title">Report Service Selesai</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item">
                                     <a href="dashboard.php">Service Asset</a>

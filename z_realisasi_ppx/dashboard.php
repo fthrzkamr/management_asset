@@ -1,6 +1,9 @@
 <?php
 require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
+require_once __DIR__ . '/../dist/config/ppx_helper.php';
+
+init_ppx_fase2_db($conn);
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) { header("Location: ../login.php"); exit(); }
@@ -26,12 +29,16 @@ SELECT
     mb.total_used,
     mb.total_remaining,
     mb.status AS status_budget,
+    mb.master_id,
+    mb.master_allocation,
+    mb.master_allocated,
     mb.tipe_anggaran,
     u.nama_user AS nama_pembuat,
     mc.nama_cabang,
 
     -- Info realisasi teragregasi per detail
     COALESCE(rd_stats.total_approved, 0) AS total_approved,
+    COALESCE(rd_stats.bkm_besar_total, 0) AS bkm_besar_total,
     COALESCE(rd_stats.count_pending, 0)  AS count_pending,
     COALESCE(rd_stats.count_draft, 0)    AS count_draft,
     COALESCE(rd_stats.items_realized, 0) AS items_realized,
@@ -43,11 +50,13 @@ LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
 LEFT JOIN (
     SELECT 
         id_budget,
-        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' THEN nominal_realisasi ELSE 0 END) AS total_approved,
+        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) AS total_approved,
+        SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND bkm_kategori IN ('Anggaran Kas Besar', 'Anggaran Besar') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END) AS bkm_besar_total,
         COUNT(CASE WHEN status = 'Menunggu Approval' THEN 1 END) AS count_pending,
         COUNT(CASE WHEN status = 'Draft' THEN 1 END) AS count_draft,
-        COUNT(DISTINCT CASE WHEN status = 'Disetujui' THEN id_detail_budget END) AS items_realized
+        COUNT(DISTINCT CASE WHEN status = 'Disetujui' AND id_detail_budget > 0 THEN id_detail_budget END) AS items_realized
     FROM ppx_realisasi_detail2
+    WHERE (delete_status IS NULL OR delete_status != 'Approved')
     GROUP BY id_budget
 ) rd_stats ON rd_stats.id_budget = mb.id_budget
 
@@ -167,7 +176,11 @@ foreach ($budgets as $mb) {
             <?php else: ?>
                 <div class="row">
                     <?php foreach ($budgets as $mb):
-                        $tot_alloc   = (float)$mb['total_allocation'];
+                        $tot_pagu    = (float)$mb['total_allocation'];
+                        $master_cair = (float)($mb['master_allocation'] ?? 0);
+                        $has_master_alloc = !empty($mb['master_id']) && $master_cair > 0;
+                        $is_bertahap = $has_master_alloc && ((int)($mb['master_allocated'] ?? 0) === 0 || $master_cair < ($tot_pagu - 0.01));
+                        $tot_alloc   = $has_master_alloc ? $master_cair : $tot_pagu;
                         $tot_app     = (float)$mb['total_approved'];
                         $cnt_pend    = (int)$mb['count_pending'];
                         $cnt_draft   = (int)$mb['count_draft'];
@@ -175,9 +188,24 @@ foreach ($budgets as $mb) {
                         $it_realized = (int)$mb['items_realized'];
 
                         $is_over = ($tot_alloc > 0 && $tot_app > $tot_alloc);
+                        $is_approved_budget = in_array($mb['status_budget'], ['Active', 'Finance (Realisasi)'], true);
+                        $bkm_besar_tot      = (float)($mb['bkm_besar_total'] ?? 0);
+                        $has_bkm_besar      = ($bkm_besar_tot > 0);
 
-                        // Tentukan tampilan berdasarkan status realisasi detail
-                        if ($is_over) {
+                        // Tentukan tampilan berdasarkan status approval, BKM awal Anggaran Besar, & realisasi detail
+                        if (!$is_approved_budget) {
+                            $head_cls = 'head-waiting';
+                            $pill_cls = 'pill-waiting';
+                            $pill_ico = 'fas fa-hourglass-half';
+                            $pill_txt = 'Approval: ' . $mb['status_budget'];
+                            $hint     = 'Menunggu approval Asmen / Manager sebelum input BKM & realisasi';
+                        } elseif (!$has_bkm_besar && $tot_app == 0 && $cnt_pend == 0 && $cnt_draft == 0) {
+                            $head_cls = 'head-waiting';
+                            $pill_cls = 'pill-waiting';
+                            $pill_ico = 'fas fa-arrow-turn-down';
+                            $pill_txt = 'Perlu Input BKM Awal';
+                            $hint     = 'Klik untuk input BKM (Anggaran Kas Besar) sebelum realisasi BKK';
+                        } elseif ($is_over) {
                             $head_cls = 'head-rejected';
                             $pill_cls = 'pill-rejected';
                             $pill_ico = 'fas fa-triangle-exclamation';
@@ -251,8 +279,13 @@ foreach ($budgets as $mb) {
                                 <hr style="margin:8px 0;">
 
                                 <div class="stat-row">
-                                    <span class="lbl"><i class="fas fa-coins mr-1"></i>Total Alokasi</span>
-                                    <span class="val text-primary">Rp <?= number_format($tot_alloc, 0, ',', '.') ?></span>
+                                    <span class="lbl"><i class="fas fa-<?= $is_bertahap ? 'layer-group text-warning' : 'coins' ?> mr-1"></i><?= $is_bertahap ? 'Dana Cair (Bertahap)' : 'Total Alokasi' ?></span>
+                                    <span class="val text-primary">
+                                        Rp <?= number_format($tot_alloc, 0, ',', '.') ?>
+                                        <?php if ($is_bertahap): ?>
+                                            <small class="d-block text-muted font-weight-normal" style="font-size:10px;">dari Pagu Rp <?= number_format($tot_pagu, 0, ',', '.') ?></small>
+                                        <?php endif; ?>
+                                    </span>
                                 </div>
                                 <div class="stat-row">
                                     <span class="lbl"><i class="fas fa-receipt mr-1"></i>Realisasi Bersih</span>

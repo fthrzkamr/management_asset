@@ -1,7 +1,7 @@
 <?php
 /**
- * Realisasi Pengajuan PPX (Non Budget) – Standar Transaksi Kas BKK & BKM
- * ─────────────────────────────────────────────────────────────────────────────
+ * Realisasi Pengajuan PPX (Non Budget) â€“ Standar Transaksi Kas BKK & BKM
+ * â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
  */
 require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
@@ -180,12 +180,12 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Realisasi Transaksi Kas — <?= htmlspecialchars($no_ppx) ?></title>
+    <title>Realisasi Transaksi Kas â€” <?= htmlspecialchars($no_ppx) ?></title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
     <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
-        /* ── 4 Summary Cards Bersih & Kontras Tinggi ── */
+        /* â”€â”€ 4 Summary Cards Bersih & Kontras Tinggi â”€â”€ */
         .sc-card {
             background: #ffffff !important;
             border: 1px solid #e2e8f0 !important;
@@ -259,7 +259,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
             align-items: center;
         }
 
-        /* ── Modal BKK/BKM Styling (Persis sesuai gambar standar) ── */
+        /* â”€â”€ Modal BKK/BKM Styling (Persis sesuai gambar standar) â”€â”€ */
         .modal-kas-title { font-weight: 700; font-size: 18px; color: #0f172a; }
         .modal-kas-sub   { font-size: 12px; color: #64748b; font-weight: 600; }
         
@@ -279,7 +279,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
         .rincian-table td { padding: 8px 10px; vertical-align: middle; background: #fff; }
         .rincian-table.table-bkm th { background: #047857; }
 
-        /* ── Select2 Custom Styling for Table Cell ── */
+        /* â”€â”€ Select2 Custom Styling for Table Cell â”€â”€ */
         .select2-container { width: 100% !important; min-width: 0 !important; }
         .select2-container--default .select2-selection--single {
             height: 31px;
@@ -359,7 +359,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                             <i class="fa-solid fa-receipt text-primary mr-1"></i> Realisasi Transaksi Kas (BKK / BKM)
                         </h3>
                         <ul class="breadcrumb mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item"><a href="dashboard.php">Pengajuan Non Budget</a></li>
                             <li class="breadcrumb-item active"><?= htmlspecialchars($no_ppx) ?></li>
                         </ul>
@@ -404,9 +404,9 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                         </h5>
                         <span class="text-muted small">
                             <i class="far fa-calendar-alt mr-1"></i> Tgl Pengajuan: <strong><?= date('d/m/Y', strtotime($ppx_data['tanggal_pengajuan'])) ?></strong>
-                            &nbsp;·&nbsp; Cabang: <strong><?= htmlspecialchars($ppx_data['cabang'] ?? '-') ?></strong>
-                            &nbsp;·&nbsp; PIC: <strong><?= htmlspecialchars($ppx_data['nama_pic'] ?? '-') ?> (<?= htmlspecialchars($ppx_data['jabatan'] ?? '-') ?>)</strong>
-                            &nbsp;·&nbsp; Divisi: <strong><?= htmlspecialchars($ppx_data['nama_divisi'] ?? '-') ?></strong>
+                            &nbsp;Â·&nbsp; Cabang: <strong><?= htmlspecialchars($ppx_data['cabang'] ?? '-') ?></strong>
+                            &nbsp;Â·&nbsp; PIC: <strong><?= htmlspecialchars($ppx_data['nama_pic'] ?? '-') ?> (<?= htmlspecialchars($ppx_data['jabatan'] ?? '-') ?>)</strong>
+                            &nbsp;Â·&nbsp; Divisi: <strong><?= htmlspecialchars($ppx_data['nama_divisi'] ?? '-') ?></strong>
                         </span>
                     </div>
                     <div>
@@ -466,7 +466,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                                 <div>
                                     <div class="sc-label">Sisa Uang Muka</div>
                                     <div class="sc-value <?= $sisa_uang_muka < 0 ? 'text-danger' : '' ?>">
-                                        <?= $sisa_uang_muka < 0 ? '− Rp ' . number_format(abs($sisa_uang_muka), 0, ',', '.') : 'Rp ' . number_format($sisa_uang_muka, 0, ',', '.') ?>
+                                        <?= $sisa_uang_muka < 0 ? 'âˆ’ Rp ' . number_format(abs($sisa_uang_muka), 0, ',', '.') : 'Rp ' . number_format($sisa_uang_muka, 0, ',', '.') ?>
                                     </div>
                                     <div class="sc-sub" style="color:<?= $sisa_uang_muka < 0 ? '#dc2626' : '#b45309' ?>;">
                                         <i class="fa-solid fa-<?= $sisa_uang_muka < 0 ? 'triangle-exclamation' : 'check-circle' ?> mr-1"></i>
@@ -637,7 +637,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                                                     <?php endif; ?>
                                                 <?php endforeach; ?>
                                             <?php else: ?>
-                                                <span class="text-muted small">—</span>
+                                                <span class="text-muted small">â€”</span>
                                             <?php endif; ?>
                                         </td>
                                         <td class="text-center">
@@ -664,7 +664,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
 </div>
 
 <!-- ============================================================== -->
-<!-- MODAL INPUT TRANSAKSI KAS (BKK / BKM) — STANDAR IDENTIK        -->
+<!-- MODAL INPUT TRANSAKSI KAS (BKK / BKM) â€” STANDAR IDENTIK        -->
 <!-- ============================================================== -->
 <div class="modal fade" id="modalInputKas" tabindex="-1" role="dialog" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered" role="document" style="max-width: 860px;">
@@ -677,7 +677,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                 </div>
                 <div class="text-right">
                     <div class="modal-kas-sub">
-                        PT DUA FARMA MAHAKARSA — Cabang <?= htmlspecialchars($ppx_data['cabang'] ?? 'Jakarta') ?>
+                        PT DUA FARMA MAHAKARSA â€” Cabang <?= htmlspecialchars($ppx_data['cabang'] ?? 'Jakarta') ?>
                     </div>
                     <small class="text-muted font-weight-bold">No. PPX: <?= htmlspecialchars($no_ppx) ?></small>
                 </div>
@@ -697,10 +697,10 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                     <!-- 2 Big Tabs BKK / BKM -->
                     <div class="kas-tab-group">
                         <button type="button" class="kas-tab-btn active-bkk" id="btnTabBKK" onclick="switchKasTab('BKK')">
-                            BKK — Bukti Kas Keluar (Pengeluaran)
+                            BKK â€” Bukti Kas Keluar (Pengeluaran)
                         </button>
                         <button type="button" class="kas-tab-btn" id="btnTabBKM" onclick="switchKasTab('BKM')">
-                            BKM — Bukti Kas Masuk (Pengembalian Uang Muka)
+                            BKM â€” Bukti Kas Masuk (Pengembalian Uang Muka)
                         </button>
                     </div>
 
@@ -733,7 +733,7 @@ $all_select_items = array_merge($js_ppx_items, $js_master_akun);
                         <div class="drop-zone" onclick="document.getElementById('kasFileInput').click()">
                             <i class="fas fa-file-invoice text-primary fa-2x mb-2 d-block"></i>
                             <p class="mb-1 text-muted" style="font-size: 13px;">
-                                Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — nota digabung ke dalam bukti transaksi
+                                Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) â€” nota digabung ke dalam bukti transaksi
                             </p>
                             <input type="file" id="kasFileInput" name="bukti[]" accept=".jpg,.jpeg,.png,.pdf" multiple style="display:none;" onchange="handleKasFiles(this)">
                             <div id="kasFilePreview" class="d-flex flex-wrap justify-content-center mt-2"></div>

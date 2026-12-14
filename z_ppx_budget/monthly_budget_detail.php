@@ -206,12 +206,22 @@ $period_display = date('F Y', strtotime($budget['period_year'] . '-' . $budget['
                                 </table>
                             </div>
                             <div class="col-md-6">
+                                <?php
+                                    $eff_alloc_det = (!empty($budget['master_id']) && (float)($budget['master_allocation'] ?? 0) > 0)
+                                        ? (float)$budget['master_allocation']
+                                        : (float)$budget['total_allocation'];
+                                    $is_bertahap_det = !empty($budget['master_id']) && (float)($budget['master_allocation'] ?? 0) > 0
+                                        && ((int)($budget['master_allocated'] ?? 0) === 0 || (float)$budget['master_allocation'] < ((float)$budget['total_allocation'] - 0.01));
+                                ?>
                                 <div class="stats-box">
                                     <div class="row">
                                         <div class="col-md-4">
                                             <div class="stats-info text-center">
-                                                <h6>Total Alokasi</h6>
-                                                <h4 class="text-primary">Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></h4>
+                                                <h6><?= $is_bertahap_det ? 'Dana Cair (Bertahap)' : 'Total Alokasi' ?></h6>
+                                                <h4 class="text-primary">Rp <?= number_format($eff_alloc_det, 0, ',', '.') ?></h4>
+                                                <?php if ($is_bertahap_det): ?>
+                                                    <small class="text-muted">dari Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                                <?php endif; ?>
                                             </div>
                                         </div>
                                         <div class="col-md-4">
@@ -223,14 +233,14 @@ $period_display = date('F Y', strtotime($budget['period_year'] . '-' . $budget['
                                         <div class="col-md-4">
                                             <div class="stats-info text-center">
                                                 <h6>Sisa</h6>
-                                                <h4 class="text-success">Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></h4>
+                                                <h4 class="<?= $budget['total_remaining'] < 0 ? 'text-danger' : 'text-success' ?>">Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></h4>
                                             </div>
                                         </div>
                                     </div>
                                     <div class="progress mt-3" style="height: 30px;">
                                         <?php
-                                        $percentage = ($budget['total_allocation'] > 0) 
-                                            ? ($budget['total_used'] / $budget['total_allocation'] * 100) 
+                                        $percentage = ($eff_alloc_det > 0) 
+                                            ? ($budget['total_used'] / $eff_alloc_det * 100) 
                                             : 0;
                                         ?>
                                         <div class="progress-bar <?= $percentage > 80 ? 'bg-danger' : 'bg-primary' ?>" 

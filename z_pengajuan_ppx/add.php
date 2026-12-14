@@ -332,7 +332,7 @@ $preselected_asset = $_GET['asset'] ?? '';
                             <h3 class="page-title h4 h3-md">Tambah Pengajuan PPX</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item">
                                     <a href="dashboard.php">Pengajuan PPX</a>
@@ -537,7 +537,7 @@ $preselected_asset = $_GET['asset'] ?? '';
                                                         <option value="">-- Tidak ada relasi dengan pengajuan --</option>
 
                                                         <?php if ($asset_count > 0): ?>
-                                                            <optgroup label="📦 Pengajuan Asset (<?= $asset_count ?> pengajuan)">
+                                                            <optgroup label="ðŸ“¦ Pengajuan Asset (<?= $asset_count ?> pengajuan)">
                                                                 <?php
                                                                 // output option dengan data-* agar JS bisa mengisi field secara otomatis
                                                                 mysqli_data_seek($asset_result, 0);
@@ -568,7 +568,7 @@ $preselected_asset = $_GET['asset'] ?? '';
                                                         <?php endif; ?>
 
                                                         <?php if ($renovasi_count > 0): ?>
-                                                            <optgroup label="🔧 Pengajuan Renovasi (<?= $renovasi_count ?> pengajuan)">
+                                                            <optgroup label="ðŸ”§ Pengajuan Renovasi (<?= $renovasi_count ?> pengajuan)">
                                                                 <?php
                                                                 mysqli_data_seek($renovasi_result, 0);
                                                                 while ($renovasi = mysqli_fetch_assoc($renovasi_result)):
@@ -594,14 +594,14 @@ $preselected_asset = $_GET['asset'] ?? '';
                                                         <?php endif; ?>
 
                                                         <?php if ($service_count > 0): ?>
-                                                            <optgroup label="⚙️ Service Asset (<?= $service_count ?> service)">
+                                                            <optgroup label="âš™ï¸ Service Asset (<?= $service_count ?> service)">
                                                                 <?php
                                                                 mysqli_data_seek($service_result, 0);
                                                                 while ($svc = mysqli_fetch_assoc($service_result)):
                                                                     $total_biaya_fmt = number_format($svc['total_biaya'] ?? 0, 0, ',', '.');
                                                                     $asset_names = htmlspecialchars(substr($svc['nama_assets'] ?? '', 0, 50));
                                                                     if (strlen($svc['nama_assets'] ?? '') > 50) $asset_names .= '...';
-                                                                    $status_label = ($svc['status_service'] == 'Selesai') ? '✓ Selesai' : '⚙️ Proses';
+                                                                    $status_label = ($svc['status_service'] == 'Selesai') ? 'âœ“ Selesai' : 'âš™ï¸ Proses';
                                                                     $status_class = ($svc['status_service'] == 'Selesai') ? 'text-success' : 'text-warning';
                                                                 ?>
                                                                     <option value="service_<?= htmlspecialchars($svc['no_service']) ?>"
@@ -1113,7 +1113,7 @@ $preselected_asset = $_GET['asset'] ?? '';
                         
                         // Tampilkan notifikasi sukses
                         const itemCount = mapped.length;
-                        showAlert(`✓ Berhasil mengisi ${itemCount} item dari pengajuan asset ke Detail PPX`, 'success');
+                        showAlert(`âœ“ Berhasil mengisi ${itemCount} item dari pengajuan asset ke Detail PPX`, 'success');
                     })
                     .catch(err => {
                         console.error('Error fetch items:', err);
@@ -1224,19 +1224,19 @@ $preselected_asset = $_GET['asset'] ?? '';
             switch (value) {
                 case 'Rendah':
                     badgeClass = 'priority-rendah';
-                    text = '🟢 RENDAH - Bisa ditunda';
+                    text = 'ðŸŸ¢ RENDAH - Bisa ditunda';
                     break;
                 case 'Sedang':
                     badgeClass = 'priority-sedang';
-                    text = '🟡 SEDANG - Diperlukan dalam 1-3 bulan';
+                    text = 'ðŸŸ¡ SEDANG - Diperlukan dalam 1-3 bulan';
                     break;
                 case 'Tinggi':
                     badgeClass = 'priority-tinggi';
-                    text = '🟠 TINGGI - Diperlukan segera';
+                    text = 'ðŸŸ  TINGGI - Diperlukan segera';
                     break;
                 case 'Urgent':
                     badgeClass = 'priority-urgent';
-                    text = '🔴 URGENT - Sangat mendesak';
+                    text = 'ðŸ”´ URGENT - Sangat mendesak';
                     break;
                 default:
                     badge.innerHTML = '';
@@ -1425,18 +1425,18 @@ $preselected_asset = $_GET['asset'] ?? '';
                 if (totalPPX > remaining) {
                     e.preventDefault();
                     const excess = totalPPX - remaining;
-                    const confirmMsg = `⚠️ PERINGATAN: NOMINAL MELEBIHI BUDGET!\n\n` +
-                          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    const confirmMsg = `âš ï¸ PERINGATAN: NOMINAL MELEBIHI BUDGET!\n\n` +
+                          `â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n` +
                           `Total Nominal PPX: Rp ${totalPPX.toLocaleString('id-ID')}\n` +
                           `Sisa Budget Tersedia: Rp ${remaining.toLocaleString('id-ID')}\n` +
                           `Kelebihan: Rp ${excess.toLocaleString('id-ID')}\n` +
-                          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-                          `❌ Pengajuan PPX TIDAK DAPAT DIPROSES!\n\n` +
+                          `â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”\n\n` +
+                          `âŒ Pengajuan PPX TIDAK DAPAT DIPROSES!\n\n` +
                           `Silakan lakukan salah satu:\n` +
                           `1. Kurangi nominal item sesuai sisa budget\n` +
                           `2. Pilih kategori anggaran lain\n` +
                           `3. Hubungi Manager Finance untuk penambahan budget\n\n` +
-                          `📞 Kontak: Manager Finance\n` +
+                          `ðŸ“ž Kontak: Manager Finance\n` +
                           `   Ext: 101 / WA: 0812-xxxx-xxxx`;
                     
                     showAlert(confirmMsg, 'warning');

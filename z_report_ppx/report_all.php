@@ -14,19 +14,48 @@ if (!$auth->isLoggedIn()) {
 $auth->requirePermission('report_ppx_all', 'read');
 
 $status_labels = [
-    'Draft'     => 'Draft',
-    'Leader'    => 'Kacap/Manager',
-    'Kacab'     => 'Kepala Cabang',
-    'Asmen Finance' => 'Asmen Finance',
-    'Manager'   => 'Manager Finance',
-    'Finance'   => 'GA (General Affairs)',
-    'Direktur'  => 'Direktur',
-    'Uang Muka' => 'Uang Muka',
-    'Done'      => 'Selesai',
-    'Selesai'   => 'Selesai',
-    'Revisi'    => 'Revisi',
-    'Ditolak'   => 'Ditolak'
+    'Draft'         => 'Draft',
+    'Leader'        => 'Menunggu Leader',
+    'HR'            => 'Menunggu HRD',
+    'Operasional'   => 'Menunggu Manajer Ops',
+    'Kacab'         => 'Menunggu Kacab',
+    'Asmen Finance' => 'Menunggu Asmen Finance',
+    'Manager'       => 'Menunggu Manager Finance',
+    'Finance'       => 'Menunggu Finance',
+    'Direktur'      => 'Menunggu Direktur',
+    'Uang Muka'     => 'Uang Muka',
+    'Done'          => 'Selesai',
+    'Selesai'       => 'Selesai',
+    'Revisi'        => 'Revisi',
+    'Ditolak'       => 'Ditolak'
 ];
+
+function getPpxStatusBadge($status, $status_labels) {
+    $label = htmlspecialchars($status_labels[$status] ?? $status);
+    $badge_class = 'secondary';
+    switch ($status) {
+        case 'Selesai':
+        case 'Done':
+            $badge_class = 'success';
+            break;
+        case 'Uang Muka':
+            $badge_class = 'info';
+            break;
+        case 'Revisi':
+            $badge_class = 'warning';
+            break;
+        case 'Ditolak':
+            $badge_class = 'danger';
+            break;
+        case 'Draft':
+            $badge_class = 'secondary';
+            break;
+        default:
+            $badge_class = 'primary';
+            break;
+    }
+    return "<span class=\"badge badge-{$badge_class} badge-status\">{$label}</span>";
+}
 
 $daftar_bulan = [
     '01' => 'Januari', '02' => 'Februari', '03' => 'Maret', '04' => 'April',
@@ -34,18 +63,21 @@ $daftar_bulan = [
     '09' => 'September', '10' => 'Oktober', '11' => 'November', '12' => 'Desember'
 ];
 
-$filter_bulan = isset($_GET['bulan']) ? $_GET['bulan'] : date('m');
-$filter_tahun = isset($_GET['tahun']) ? $_GET['tahun'] : date('Y');
-$filter_cabang = isset($_GET['cabang']) ? $_GET['cabang'] : '';
-$filter_type = isset($_GET['request_type']) ? $_GET['request_type'] : '';
+$filter_bulan  = isset($_GET['bulan']) ? trim($_GET['bulan']) : date('m');
+$filter_tahun  = isset($_GET['tahun']) ? trim($_GET['tahun']) : date('Y');
+$filter_cabang = isset($_GET['cabang']) ? trim($_GET['cabang']) : '';
+$filter_type   = isset($_GET['request_type']) ? trim($_GET['request_type']) : '';
+$filter_status = isset($_GET['status']) ? trim($_GET['status']) : 'approved';
 
-$where_clauses = [
-    "MONTH(pr.tanggal_pengajuan) = ?",
-    "YEAR(pr.tanggal_pengajuan) = ?",
-    "pr.status NOT IN ('Draft', 'Leader', 'Kacab', 'Revisi', 'Ditolak')"
-];
-$params = [$filter_bulan, $filter_tahun];
-$types = "ss";
+$where_clauses = ["YEAR(pr.tanggal_pengajuan) = ?"];
+$params = [intval($filter_tahun)];
+$types = "i";
+
+if ($filter_bulan !== '' && $filter_bulan !== 'all') {
+    $where_clauses[] = "MONTH(pr.tanggal_pengajuan) = ?";
+    $params[] = intval($filter_bulan);
+    $types .= "i";
+}
 
 if (!empty($filter_cabang)) {
     $where_clauses[] = "pr.cabang = ?";
@@ -56,6 +88,16 @@ if (!empty($filter_cabang)) {
 if (!empty($filter_type)) {
     $where_clauses[] = "pr.request_type = ?";
     $params[] = $filter_type;
+    $types .= "s";
+}
+
+if ($filter_status === 'approved') {
+    $where_clauses[] = "pr.status IN ('Manager', 'Finance', 'Direktur', 'Uang Muka', 'Done', 'Selesai')";
+} elseif ($filter_status === 'pending') {
+    $where_clauses[] = "pr.status IN ('Draft', 'Leader', 'HR', 'Operasional', 'Kacab', 'Asmen Finance')";
+} elseif ($filter_status !== 'all' && !empty($filter_status)) {
+    $where_clauses[] = "pr.status = ?";
+    $params[] = $filter_status;
     $types .= "s";
 }
 
@@ -92,29 +134,29 @@ $cabang_result = mysqli_query($conn, $cabang_query);
 $tahun_query = "SELECT DISTINCT YEAR(tanggal_pengajuan) as tahun FROM ppx_request ORDER BY tahun DESC";
 $tahun_result = mysqli_query($conn, $tahun_query);
 $list_tahun = [];
-while($t = mysqli_fetch_assoc($tahun_result)) {
-    if($t['tahun']) $list_tahun[] = $t['tahun'];
+if ($tahun_result) {
+    while($t = mysqli_fetch_assoc($tahun_result)) {
+        if($t['tahun']) $list_tahun[] = $t['tahun'];
+    }
 }
-if(!in_array(date('Y'), $list_tahun)){
-    $list_tahun[] = date('Y');
-    rsort($list_tahun);
+if(!in_array((int)date('Y'), $list_tahun)){
+    $list_tahun[] = (int)date('Y');
 }
+if(!in_array((int)date('Y') + 1, $list_tahun)){
+    $list_tahun[] = (int)date('Y') + 1;
+}
+$list_tahun = array_values(array_unique(array_map('intval', $list_tahun)));
+rsort($list_tahun);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Report PPX Regular & Monthly</title>
+    <title>Report PPX Regular & Monthly - DF GROUP</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
-    <?php
-    $layout_dir = realpath(__DIR__ . '/../layouts');
-    if ($layout_dir && file_exists($layout_dir . '/header_css.php')) {
-        include $layout_dir . '/header_css.php';
-    }
-    ?>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="https://cdn.datatables.net/1.10.24/css/dataTables.bootstrap4.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="../assets/plugins/datatables/datatables.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" />
     <style>
         .badge-status { font-size: 0.8rem; padding: 5px 10px; }
@@ -122,7 +164,10 @@ if(!in_array(date('Y'), $list_tahun)){
 </head>
 <body>
     <div class="main-wrapper">
-        <?php if ($layout_dir && file_exists($layout_dir . '/navbar.php')) include $layout_dir . '/navbar.php'; ?>
+        <?php
+        $layout_dir = realpath(__DIR__ . '/../layouts');
+        if ($layout_dir && file_exists($layout_dir . '/navbar.php')) include $layout_dir . '/navbar.php';
+        ?>
         <div class="page-wrapper">
             <div class="content container-fluid">
                 <div class="page-header">
@@ -135,8 +180,8 @@ if(!in_array(date('Y'), $list_tahun)){
                             </ul>
                         </div>
                         <div class="col-auto">
-                            <button type="button" class="btn btn-success btn-sm" id="btnExport">
-                                <i class="fas fa-file-excel fa-sm"></i> Export Excel
+                            <button type="button" class="btn btn-success btn-sm font-weight-bold" id="btnExport">
+                                <i class="fas fa-file-excel mr-1"></i> Export Excel
                             </button>
                         </div>
                     </div>
@@ -146,7 +191,7 @@ if(!in_array(date('Y'), $list_tahun)){
                     <div class="col-md-12">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="card-title mb-0"><i class="fas fa-filter"></i> Filter Report</h5>
+                                <h5 class="card-title mb-0"><i class="fas fa-filter mr-1"></i> Filter Laporan PPX</h5>
                             </div>
                             <div class="card-body">
                                 <form method="GET" action="report_all.php">
@@ -155,8 +200,9 @@ if(!in_array(date('Y'), $list_tahun)){
                                             <div class="form-group mb-0">
                                                 <label>Bulan</label>
                                                 <select class="form-control select2" name="bulan" required>
+                                                    <option value="all" <?= ($filter_bulan === 'all') ? 'selected' : '' ?>>-- Semua Bulan --</option>
                                                     <?php foreach ($daftar_bulan as $num => $name): ?>
-                                                        <option value="<?= $num ?>" <?= ($filter_bulan === $num) ? 'selected' : '' ?>><?= $name ?></option>
+                                                        <option value="<?= $num ?>" <?= ($filter_bulan !== 'all' && str_pad($filter_bulan, 2, '0', STR_PAD_LEFT) === $num) ? 'selected' : '' ?>><?= $name ?></option>
                                                     <?php endforeach; ?>
                                                 </select>
                                             </div>
@@ -171,7 +217,7 @@ if(!in_array(date('Y'), $list_tahun)){
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-3">
+                                        <div class="col-md-2">
                                             <div class="form-group mb-0">
                                                 <label>Cabang</label>
                                                 <select class="form-control select2" name="cabang">
@@ -192,9 +238,36 @@ if(!in_array(date('Y'), $list_tahun)){
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-3">
-                                            <button type="submit" class="btn btn-primary"><i class="fas fa-search"></i> Tampilkan</button>
-                                            <a href="report_all.php" class="btn btn-secondary"><i class="fas fa-sync"></i> Reset</a>
+                                        <div class="col-md-2">
+                                            <div class="form-group mb-0">
+                                                <label>Status</label>
+                                                <select class="form-control select2" name="status">
+                                                    <option value="approved" <?= ($filter_status === 'approved') ? 'selected' : '' ?>>Disetujui / Selesai (Default)</option>
+                                                    <option value="all" <?= ($filter_status === 'all') ? 'selected' : '' ?>>-- Semua Status --</option>
+                                                    <option value="pending" <?= ($filter_status === 'pending') ? 'selected' : '' ?>>Menunggu Approval</option>
+                                                    <option value="Leader" <?= ($filter_status === 'Leader') ? 'selected' : '' ?>>Leader</option>
+                                                    <option value="HR" <?= ($filter_status === 'HR') ? 'selected' : '' ?>>HRD</option>
+                                                    <option value="Operasional" <?= ($filter_status === 'Operasional') ? 'selected' : '' ?>>Manajer Ops</option>
+                                                    <option value="Kacab" <?= ($filter_status === 'Kacab') ? 'selected' : '' ?>>Kacab</option>
+                                                    <option value="Asmen Finance" <?= ($filter_status === 'Asmen Finance') ? 'selected' : '' ?>>Asmen Finance</option>
+                                                    <option value="Manager" <?= ($filter_status === 'Manager') ? 'selected' : '' ?>>Manager Finance</option>
+                                                    <option value="Finance" <?= ($filter_status === 'Finance') ? 'selected' : '' ?>>Finance</option>
+                                                    <option value="Direktur" <?= ($filter_status === 'Direktur') ? 'selected' : '' ?>>Direktur</option>
+                                                    <option value="Uang Muka" <?= ($filter_status === 'Uang Muka') ? 'selected' : '' ?>>Uang Muka</option>
+                                                    <option value="Selesai" <?= ($filter_status === 'Selesai') ? 'selected' : '' ?>>Selesai</option>
+                                                    <option value="Revisi" <?= ($filter_status === 'Revisi') ? 'selected' : '' ?>>Revisi</option>
+                                                    <option value="Ditolak" <?= ($filter_status === 'Ditolak') ? 'selected' : '' ?>>Ditolak</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-search mr-1"></i> Tampilkan</button>
+                                            <a href="report_all.php" class="btn btn-secondary btn-block mt-2"><i class="fas fa-sync mr-1"></i> Reset</a>
+                                        </div>
+                                    </div>
+                                    <div class="row mt-2">
+                                        <div class="col-12 text-muted">
+                                            <small><i class="fas fa-info-circle mr-1"></i> Filter default menampilkan PPX yang telah disetujui / selesai. Pilih Status untuk melihat data draft, pending approval, atau riwayat lainnya.</small>
                                         </div>
                                     </div>
                                 </form>
@@ -208,17 +281,17 @@ if(!in_array(date('Y'), $list_tahun)){
                         <div class="card table-card">
                             <div class="card-body">
                                 <div class="table-responsive">
-                                    <table class="table table-stripped table-hover" id="reportTable" style="width:100%">
+                                    <table class="table table-striped table-hover" id="reportTable" style="width:100%">
                                         <thead class="thead-light">
                                             <tr>
-                                                <th>No</th>
+                                                <th style="width: 40px;">No</th>
                                                 <th>No. PPX</th>
                                                 <th>Tanggal</th>
                                                 <th>Tipe</th>
                                                 <th>Cabang</th>
                                                 <th>PIC</th>
                                                 <th>Divisi</th>
-                                                <th>Nominal (Rp)</th>
+                                                <th class="text-right">Nominal (Rp)</th>
                                                 <th>Status</th>
                                             </tr>
                                         </thead>
@@ -226,15 +299,8 @@ if(!in_array(date('Y'), $list_tahun)){
                                         <?php 
                                         $no = 1;
                                         while ($row = mysqli_fetch_assoc($result)): 
-                                            $nominal = !empty($row['nominal_detail']) ? $row['nominal_detail'] : $row['nominal_ppx'];
-                                            $status_class = 'secondary';
-                                            switch ($row['status']) {
-                                                case 'Selesai': case 'Done': $status_class = 'success'; break;
-                                                case 'Ditolak': $status_class = 'danger'; break;
-                                                case 'Revisi':  $status_class = 'warning'; break;
-                                                case 'Uang Muka': $status_class = 'info'; break;
-                                                default: $status_class = 'primary'; break;
-                                            }
+                                            $raw_nom = !empty($row['nominal_detail']) ? $row['nominal_detail'] : $row['nominal_ppx'];
+                                            $nominal = (float)preg_replace('/[^0-9.\-]/', '', (string)($raw_nom ?? '0'));
                                         ?>
                                             <tr>
                                                 <td><?= $no++ ?></td>
@@ -245,11 +311,11 @@ if(!in_array(date('Y'), $list_tahun)){
                                                         <?= $row['request_type'] === 'Regular' ? 'Regular' : 'Monthly' ?>
                                                     </span>
                                                 </td>
-                                                <td><?= htmlspecialchars($row['cabang'] ?? '-') ?></td>
+                                                <td><strong><?= htmlspecialchars($row['cabang'] ?? '-') ?></strong></td>
                                                 <td><?= htmlspecialchars($row['nama_pic']) ?></td>
                                                 <td><?= htmlspecialchars($row['nama_divisi'] ?? '-') ?></td>
-                                                <td class="text-right">Rp <?= number_format($nominal, 0, ',', '.') ?></td>
-                                                <td><span class="badge badge-<?= $status_class ?> badge-status"><?= htmlspecialchars($status_labels[$row['status']] ?? $row['status']) ?></span></td>
+                                                <td class="text-right font-weight-bold">Rp <?= number_format($nominal, 0, ',', '.') ?></td>
+                                                <td><?= getPpxStatusBadge($row['status'], $status_labels) ?></td>
                                             </tr>
                                         <?php endwhile; ?>
                                     </tbody>
@@ -258,14 +324,14 @@ if(!in_array(date('Y'), $list_tahun)){
                         </div>
                     </div>
                 </div>
+                </div>
 
                 <?php if ($layout_dir && file_exists($layout_dir . '/footer.php')) include $layout_dir . '/footer.php'; ?>
             </div>
         </div>
     </div>
 
-    <script src="https://cdn.datatables.net/1.10.24/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/1.10.24/js/dataTables.bootstrap4.min.js"></script>
+    <script src="../assets/plugins/datatables/datatables.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
     <script>
@@ -274,16 +340,18 @@ if(!in_array(date('Y'), $list_tahun)){
             $('#reportTable').DataTable({
                 "pageLength": 25,
                 "language": {
-                    "search": "Cari:",
+                    "search": "Cari Cepat:",
                     "lengthMenu": "Tampilkan _MENU_ data",
                     "info": "Menampilkan _START_ sampai _END_ dari _TOTAL_ data",
+                    "infoEmpty": "Menampilkan 0 sampai 0 dari 0 data",
+                    "infoFiltered": "(difilter dari _MAX_ total data)",
+                    "emptyTable": "Tidak ada data pengajuan PPX pada periode / filter ini",
                     "paginate": { "next": "&raquo;", "previous": "&laquo;" }
                 }
             });
 
             $('#btnExport').on('click', function(){
-                // Untuk demo, kita arahkan ke export_excel_all.php dengan filter yang sama
-                const url = `export_excel_all.php?bulan=<?= $filter_bulan ?>&tahun=<?= $filter_tahun ?>&cabang=<?= urlencode($filter_cabang) ?>&request_type=<?= $filter_type ?>`;
+                const url = `export_excel_all.php?bulan=<?= $filter_bulan ?>&tahun=<?= $filter_tahun ?>&cabang=<?= urlencode($filter_cabang) ?>&request_type=<?= urlencode($filter_type) ?>&status=<?= urlencode($filter_status) ?>`;
                 window.open(url, '_blank');
             });
         });

@@ -55,7 +55,7 @@ sort($kategoriOptions);
                         <div class="col">
                             <h3 class="page-title">Edit Vendor</h3>
                             <ul class="breadcrumb">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item"><a href="dashboard.php">Master Vendor</a></li>
                                 <li class="breadcrumb-item active">Edit Vendor</li>
                             </ul>

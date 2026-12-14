@@ -8,7 +8,7 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('master_budget', 'read');
+$auth->requirePermission('acc_jurnal', 'read');
 
 init_acc_fase3_db($conn);
 

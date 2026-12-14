@@ -113,10 +113,5 @@ $auto_kode = "BST-ITM-" . str_pad($next_id, 4, "0", STR_PAD_LEFT);
             <?php include __DIR__ . '/../../layouts/footer.php'; ?>
         </div>
     </div>
-    
-    <script src="../../assets/js/jquery-3.6.0.min.js"></script>
-    <script src="../../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/plugins/slimscroll/jquery.slimscroll.min.js"></script>
-    <script src="../../assets/js/script.js"></script>
 </body>
 </html>

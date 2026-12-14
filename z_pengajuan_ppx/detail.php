@@ -149,7 +149,7 @@ if (isset($_SERVER['HTTP_REFERER']) && strpos($_SERVER['HTTP_REFERER'], 'z_appro
                         <div class="col-md-8">
                             <h3 class="page-title">Detail Pengajuan PPX</h3>
                             <ul class="breadcrumb">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item"><a href="<?= $back_url ?>">Pengajuan PPX</a></li>
                                 <li class="breadcrumb-item active">Detail PPX</li>
                             </ul>
@@ -671,22 +671,6 @@ if (isset($_SERVER['HTTP_REFERER']) && strpos($_SERVER['HTTP_REFERER'], 'z_appro
             </div>
         </div>
     </div>
-
-    <?php
-    // Prior include removed to avoid fatal warning if file missing.
-    $footer_js_path = __DIR__ . '/../layouts/footer_js.php';
-    if (file_exists($footer_js_path)) {
-        include $footer_js_path;
-    } else {
-        error_log('Missing layout file: ' . $footer_js_path);
-        // Fallback minimal scripts — sesuaikan path jika project Anda menempatkan asset di lokasi lain
-    ?>
-        <script src="/assets/plugins/jquery/jquery.min.js"></script>
-        <script src="/assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-        <script src="/assets/js/app.js"></script>
-    <?php
-    }
-    ?>
 </body>
 
 </html>

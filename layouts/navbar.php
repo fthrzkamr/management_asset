@@ -85,47 +85,46 @@ if (isset($_SESSION['id_user'])) {
             "SELECT COUNT(*) FROM service_asset WHERE status_service NOT IN ('Selesai', 'Dibatalkan', 'Ditolak', 'Cancelled')");
     }
 
-    // Approval Realisasi Asmen - hanya yang masih menunggu
+    // Approval Realisasi Asmen - yang menunggu approve transaksi ATAU menunggu approve pembatalan
     if ($auth->hasPermission('approval_realisasi_asmen', 'approve')) {
         $badge_counts['approval_realisasi_asmen'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx_realisasi_detail2 WHERE status = 'Menunggu Approval'");
+            "SELECT COUNT(*) FROM ppx_realisasi_detail2 WHERE (status = 'Menunggu Approval' AND (delete_status IS NULL OR delete_status != 'Approved')) OR delete_status = 'Requested'");
     }
 
-    // PPX - hanya yang menunggu approval di tahap role masing-masing
+    // PPX - hanya yang menunggu approval di tahap role masing-masing (tabel ppx_request)
     if ($auth->hasPermission('approval_ppx_kacab', 'approve')) {
         $badge_counts['approval_ppx_kacab'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Kacab'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Kacab'");
     }
     if ($auth->hasPermission('approval_ppx_hr', 'approve')) {
         $badge_counts['approval_ppx_hr'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'HR'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'HR'");
     }
     if ($auth->hasPermission('approval_ppx_asmen', 'approve')) {
         $badge_counts['approval_ppx_asmen'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Asmen Finance'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Asmen Finance'");
     }
     if ($auth->hasPermission('approval_ppx_finance', 'approve')) {
         $badge_counts['approval_ppx_finance'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Finance'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Finance'");
     }
     if ($auth->hasPermission('approval_ppx_operasional', 'approve')) {
         $badge_counts['approval_ppx_operasional'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Operasional'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Operasional'");
     }
     if ($auth->hasPermission('approval_ppx_direktur', 'approve')) {
         $badge_counts['approval_ppx_direktur'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Direktur'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Direktur'");
     }
     if ($auth->hasPermission('approval_ppx_manager', 'approve')) {
         $badge_counts['approval_ppx_manager'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx WHERE status = 'Manager'");
+            "SELECT COUNT(*) FROM ppx_request WHERE status = 'Manager'");
     }
 
-    // Budget approval - hanya yang ada di tahap approval masing-masing (belum final)
-    // Budget approval - Sync dengan status di dashboard masing-masing
+    // Budget approval - sinkron dengan step_name di ppx_budget_routing
     if ($auth->hasPermission('approval_budget_kacab', 'approve')) {
         $badge_counts['approval_budget_kacab'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Kepala Cabang'");
+            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Kacab'");
     }
     if ($auth->hasPermission('approval_budget_asmen', 'approve')) {
         $badge_counts['approval_budget_asmen'] = getCount($conn,
@@ -137,7 +136,7 @@ if (isset($_SESSION['id_user'])) {
     }
     if ($auth->hasPermission('approval_budget_finance', 'approve')) {
         $badge_counts['approval_budget_finance'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Finance'");
+            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Finance (Realisasi)'");
     }
 
     // Inventory ATK Pending
@@ -165,7 +164,7 @@ if (isset($_SESSION['id_user'])) {
     // Approval Anggaran Manajer Ops - budget yang menunggu Manager Operasional
     if ($auth->hasPermission('approval_budget_manajer_ops', 'approve')) {
         $badge_counts['approval_budget_manajer_ops'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status_approval = 'Manager Operasional'");
+            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Manager Operasional'");
     }
 
     // Inventory ATK Pengambilan - pengambilan yang masih Pending
@@ -608,20 +607,6 @@ function is_active($patterns) {
     <a class="mobile_btn" id="mobile_btn"><i class="fas fa-bars"></i></a>
 
     <ul class="nav user-menu">
-        <li class="nav-item dropdown noti-dropdown">
-            <a href="#" class="dropdown-toggle nav-link" data-toggle="dropdown">
-                <i class="far fa-bell"></i> <span class="badge badge-pill">0</span>
-            </a>
-            <div class="dropdown-menu notifications">
-                <div class="topnav-dropdown-header">
-                    <span class="notification-title">Notifikasi</span>
-                    <a href="javascript:void(0)" class="clear-noti"> Hapus Semua </a>
-                </div>
-                <div class="topnav-dropdown-footer">
-                    <a href="#">Lihat Semua Notifikasi</a>
-                </div>
-            </div>
-        </li>
         <li class="nav-item dropdown has-arrow">
             <a href="#" class="dropdown-toggle nav-link" data-toggle="dropdown">
                 <span class="user-img">
@@ -654,7 +639,14 @@ function is_active($patterns) {
                 <li class="menu-title"><span>Menu Utama</span></li>
 
                 <!-- DASHBOARD - SEMUA ROLE BISA AKSES -->
-                <li class="<?= is_active('index.php') ? 'active' : '' ?>">
+                <?php
+                $basePathUrl = defined('BASE_URL') ? rtrim((string)parse_url(BASE_URL, PHP_URL_PATH), '/') : '';
+                $isMainDashboard = (
+                    (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== false && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__DIR__ . '/../index.php'))
+                    || (($_SERVER['PHP_SELF'] ?? '') === $basePathUrl . '/index.php')
+                );
+                ?>
+                <li class="<?= $isMainDashboard ? 'active' : '' ?>">
                     <a href="<?= BASE_URL ?>/index.php"><i class="fa-solid fa-house"></i> <span>Dashboard</span></a>
                 </li>
 
@@ -783,12 +775,13 @@ function is_active($patterns) {
                 $totalBudgetBadge = ($badge_counts['approval_budget_kacab'] ?? 0) + 
                                     ($badge_counts['approval_budget_asmen'] ?? 0) + 
                                     ($badge_counts['approval_budget_manager'] ?? 0) + 
+                                    ($badge_counts['approval_budget_manajer_ops'] ?? 0) + 
                                     ($badge_counts['approval_budget_finance'] ?? 0);
 
                 // Hitung notifikasi Realisasi Asmen
                 $totalRealisasiBadge = ($badge_counts['approval_realisasi_asmen'] ?? 0);
 
-                $hasPengMenu = $auth->hasPermission('ppx', 'create') || $auth->hasPermission('ppx_budget', 'create') || $auth->hasPermission('ppx_budget', 'update');
+                $hasPengMenu = $auth->hasPermission('ppx', 'read') || $auth->hasPermission('ppx', 'create') || $auth->hasPermission('ppx_budget', 'read') || $auth->hasPermission('ppx_budget', 'create') || $auth->hasPermission('ppx_budget', 'update');
                 $hasRealisasiMenu = $auth->hasPermission('realisasi_ppx', 'read') || $auth->hasPermission('approval_realisasi_asmen', 'approve');
                 $hasPpxApprovalMenu =
                     $auth->hasPermission('approval_ppx_leader', 'approve') ||
@@ -808,7 +801,6 @@ function is_active($patterns) {
                     $auth->hasPermission('approval_budget_manajer_ops', 'approve') ||
                     $auth->hasPermission('approval_budget_finance', 'approve');
                 $hasMasterBudgetMenu =
-                    $auth->hasPermission('ppx_budget', 'read') ||
                     $auth->hasPermission('ppx_budget', 'manage_category') ||
                     $auth->hasPermission('master_budget', 'read') ||
                     $auth->hasPermission('ppx_routing', 'read') ||
@@ -816,7 +808,7 @@ function is_active($patterns) {
                     $auth->isSuperAdmin();
                 $hasReportMonthly = $auth->hasPermission('report_ppx', 'read');
                 $hasReportAll     = $auth->hasPermission('report_ppx_all', 'read');
-                $hasReportMenu    = $hasReportMonthly || $hasReportAll || $auth->hasPermission('ppx_budget', 'read');
+                $hasReportMenu    = $hasReportMonthly || $hasReportAll;
 
                 $hasPpxSection = $hasPengMenu || $hasRealisasiMenu || $hasPpxApprovalMenu || $hasBudgetApprovalMenu || $hasMasterBudgetMenu || $hasReportMenu;
                 if ($hasPpxSection): ?>
@@ -824,7 +816,7 @@ function is_active($patterns) {
 
                     <!-- 1. Pengajuan PPX & Budget -->
                     <?php if ($hasPengMenu): 
-                        $peng_patterns = ['z_pengajuan_ppx', 'monthly_budget_list.php', 'monthly_budget_create.php', 'monthly_budget_edit.php', 'monthly_budget_detail.php'];
+                        $peng_patterns = ['z_pengajuan_ppx', 'z_ppx_budget/dashboard.php', 'monthly_budget_list.php', 'monthly_budget_create.php', 'monthly_budget_edit.php', 'monthly_budget_detail.php'];
                         $isPengActive = is_active($peng_patterns);
                     ?>
                         <li class="submenu <?= $isPengActive ? 'active' : '' ?>">
@@ -834,12 +826,17 @@ function is_active($patterns) {
                                 <span class="menu-arrow"></span>
                             </a>
                             <ul style="display: <?= $isPengActive ? 'block' : 'none' ?>;">
+                                <?php if ($auth->hasPermission('ppx_budget', 'read')): ?>
+                                    <li class="<?= is_active('z_ppx_budget/dashboard.php') ? 'active' : '' ?>">
+                                        <a href="<?= BASE_URL ?>/z_ppx_budget/dashboard.php">Dashboard Anggaran</a>
+                                    </li>
+                                <?php endif; ?>
                                 <?php if ($auth->hasPermission('ppx_budget', 'create') || $auth->hasPermission('ppx_budget', 'update')): ?>
                                     <li class="<?= is_active(['monthly_budget_list.php', 'monthly_budget_create.php', 'monthly_budget_edit.php', 'monthly_budget_detail.php']) ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_ppx_budget/monthly_budget_list.php">Monthly Budget</a>
                                     </li>
                                 <?php endif; ?>
-                                <?php if ($auth->hasPermission('ppx', 'create')): ?>
+                                <?php if ($auth->hasPermission('ppx', 'read') || $auth->hasPermission('ppx', 'create')): ?>
                                     <li class="<?= is_active('z_pengajuan_ppx') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_pengajuan_ppx/dashboard.php">Non Budget</a>
                                     </li>
@@ -989,7 +986,7 @@ function is_active($patterns) {
 
                     <!-- 5. Kelola Anggaran & Routing -->
                     <?php if ($hasMasterBudgetMenu): 
-                        $b_mgmt_patterns = ['z_ppx_budget/dashboard.php', 'z_ppx_budget/category_manage.php', 'z_master_budget', 'z_master_ppx_routing', 'z_master_budget_routing'];
+                        $b_mgmt_patterns = ['z_ppx_budget/category_manage.php', 'z_master_budget', 'z_master_ppx_routing', 'z_master_budget_routing'];
                         $isBMgmtActive = is_active($b_mgmt_patterns);
                     ?>
                         <li class="submenu <?= $isBMgmtActive ? 'active' : '' ?>">
@@ -999,17 +996,12 @@ function is_active($patterns) {
                                 <span class="menu-arrow"></span>
                             </a>
                             <ul style="display: <?= $isBMgmtActive ? 'block' : 'none' ?>;">
-                                <?php if ($auth->hasPermission('ppx_budget', 'read')): ?>
-                                    <li class="<?= is_active('z_ppx_budget/dashboard.php') ? 'active' : '' ?>">
-                                        <a href="<?= BASE_URL ?>/z_ppx_budget/dashboard.php">Dashboard Anggaran</a>
-                                    </li>
-                                <?php endif; ?>
                                 <?php if ($auth->hasPermission('master_budget', 'read')): ?>
-                                    <li class="<?= is_active('z_master_budget') ? 'active' : '' ?>">
+                                    <li class="<?= is_active('z_master_budget/') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_master_budget/dashboard.php">Master Anggaran</a>
                                     </li>
                                 <?php endif; ?>
-                                <?php if ($auth->hasPermission('ppx_budget', 'manage_category') || $auth->isSuperAdmin() || $auth->hasPermission('master_budget', 'read') || $auth->hasPermission('realisasi_ppx', 'read')): ?>
+                                <?php if ($auth->hasPermission('ppx_budget', 'manage_category') || $auth->isSuperAdmin()): ?>
                                     <li class="<?= is_active('z_ppx_budget/category_manage.php') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_ppx_budget/category_manage.php">Kategori Budget</a>
                                     </li>
@@ -1040,7 +1032,7 @@ function is_active($patterns) {
                                 <span class="menu-arrow"></span>
                             </a>
                             <ul style="display: <?= $isRepActive ? 'block' : 'none' ?>;">
-                                <?php if ($auth->hasPermission('ppx_budget', 'read')): ?>
+                                <?php if ($hasReportMonthly): ?>
                                     <li class="<?= is_active('z_ppx_budget/usage_report.php') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_ppx_budget/usage_report.php">Laporan Pemakaian Budget</a>
                                     </li>
@@ -1048,6 +1040,16 @@ function is_active($patterns) {
                                 <?php if ($hasReportMonthly): ?>
                                     <li class="<?= is_active('z_report_ppx/dashboard.php') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_report_ppx/dashboard.php">Laporan Anggaran Bulanan</a>
+                                    </li>
+                                <?php endif; ?>
+                                <?php if ($hasReportMonthly): ?>
+                                    <li class="<?= is_active('z_report_ppx/report_realisasi.php') ? 'active' : '' ?>">
+                                        <a href="<?= BASE_URL ?>/z_report_ppx/report_realisasi.php">Laporan Realisasi Kas (BKK/BKM)</a>
+                                    </li>
+                                <?php endif; ?>
+                                <?php if ($hasReportMonthly): ?>
+                                    <li class="<?= is_active('z_report_ppx/report_master_budget.php') ? 'active' : '' ?>">
+                                        <a href="<?= BASE_URL ?>/z_report_ppx/report_master_budget.php">Laporan Master Anggaran</a>
                                     </li>
                                 <?php endif; ?>
                                 <?php if ($hasReportAll): ?>
@@ -1067,9 +1069,11 @@ function is_active($patterns) {
                 <?php
                 $acc_patterns = ['z_acc_coa', 'z_master_cabang_ppx', 'z_acc_mutasi_bank', 'z_acc_cash_opname', 'z_acc_jurnal'];
                 $isAccActive = is_active($acc_patterns);
-                $hasAccMenu = $auth->hasPermission('realisasi_ppx', 'read') || 
-                              $auth->hasPermission('master_budget', 'read') || 
-                              $auth->hasPermission('master_akun', 'read') || 
+                $hasAccMenu = $auth->hasPermission('master_akun', 'read') || 
+                              $auth->hasPermission('acc_mutasi_bank', 'read') || 
+                              $auth->hasPermission('acc_cash_opname', 'read') || 
+                              $auth->hasPermission('acc_jurnal', 'read') || 
+                              $auth->hasPermission('master_cabang', 'read') || 
                               $auth->isSuperAdmin();
                 if ($hasAccMenu): ?>
                     <li class="menu-title"><span>Akuntansi & Keuangan</span></li>
@@ -1080,24 +1084,34 @@ function is_active($patterns) {
                             <span class="menu-arrow"></span>
                         </a>
                         <ul style="display: <?= $isAccActive ? 'block' : 'none' ?>;">
-                            <li class="<?= is_active('z_acc_coa') ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_acc_coa/index.php">Master COA (Bagan Akun)</a>
-                            </li>
-                            <li class="<?= is_active('z_master_cabang_ppx') ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_master_cabang_ppx/index.php">Master Lokasi & Cabang Kas</a>
-                            </li>
-                            <li class="<?= is_active('z_acc_mutasi_bank') ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_acc_mutasi_bank/index.php">Mutasi Bank & Rekening</a>
-                            </li>
-                            <li class="<?= is_active('z_acc_cash_opname') ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_acc_cash_opname/index.php">Cash Opname Mingguan</a>
-                            </li>
-                            <li class="<?= is_active(['z_acc_jurnal/index.php', 'z_acc_jurnal/create.php']) ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_acc_jurnal/index.php">Jurnal Umum & Otomatis</a>
-                            </li>
-                            <li class="<?= is_active('z_acc_jurnal/buku_besar.php') ? 'active' : '' ?>">
-                                <a href="<?= BASE_URL ?>/z_acc_jurnal/buku_besar.php">Buku Besar (Ledger)</a>
-                            </li>
+                            <?php if ($auth->hasPermission('master_akun', 'read')): ?>
+                                <li class="<?= is_active('z_acc_coa') ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_acc_coa/index.php">Master COA (Bagan Akun)</a>
+                                </li>
+                            <?php endif; ?>
+                            <?php if ($auth->hasPermission('master_cabang', 'read') || $auth->hasPermission('master_akun', 'read')): ?>
+                                <li class="<?= is_active('z_master_cabang_ppx') ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_master_cabang_ppx/index.php">Master Lokasi & Cabang Kas</a>
+                                </li>
+                            <?php endif; ?>
+                            <?php if ($auth->hasPermission('acc_mutasi_bank', 'read')): ?>
+                                <li class="<?= is_active('z_acc_mutasi_bank') ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_acc_mutasi_bank/index.php">Mutasi Bank & Rekening</a>
+                                </li>
+                            <?php endif; ?>
+                            <?php if ($auth->hasPermission('acc_cash_opname', 'read')): ?>
+                                <li class="<?= is_active('z_acc_cash_opname') ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_acc_cash_opname/index.php">Cash Opname Mingguan</a>
+                                </li>
+                            <?php endif; ?>
+                            <?php if ($auth->hasPermission('acc_jurnal', 'read')): ?>
+                                <li class="<?= is_active(['z_acc_jurnal/index.php', 'z_acc_jurnal/create.php']) ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_acc_jurnal/index.php">Jurnal Umum & Otomatis</a>
+                                </li>
+                                <li class="<?= is_active('z_acc_jurnal/buku_besar.php') ? 'active' : '' ?>">
+                                    <a href="<?= BASE_URL ?>/z_acc_jurnal/buku_besar.php">Buku Besar (Ledger)</a>
+                                </li>
+                            <?php endif; ?>
                         </ul>
                     </li>
                 <?php endif; ?>

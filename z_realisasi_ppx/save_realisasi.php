@@ -12,8 +12,6 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('realisasi_ppx', 'create');
-
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['id_budget'])) {
     header("Location: dashboard.php");
     exit();
@@ -25,10 +23,22 @@ $id_budget      = (int)$_POST['id_budget'];
 $id_real_detail = !empty($_POST['id_real_detail']) ? (int)$_POST['id_real_detail'] : 0;
 $action         = trim($_POST['action'] ?? 'submit'); // 'draft', 'submit', 'delete', 'request_delete', 'upload_nota_susulan'
 
+if ($action === 'delete' || $action === 'request_delete') {
+    if (!$auth->hasPermission('realisasi_ppx', 'delete') && !$auth->hasPermission('realisasi_ppx', 'create')) {
+        $auth->requirePermission('realisasi_ppx', 'delete');
+    }
+} elseif ($id_real_detail > 0 || $action === 'upload_nota_susulan') {
+    if (!$auth->hasPermission('realisasi_ppx', 'update') && !$auth->hasPermission('realisasi_ppx', 'create')) {
+        $auth->requirePermission('realisasi_ppx', 'update');
+    }
+} else {
+    $auth->requirePermission('realisasi_ppx', 'create');
+}
+
 $redirect = "detail.php?id_budget=$id_budget";
 
 // Pastikan budget ada dan dapat diakses user
-$mb_q = mysqli_query($conn, "SELECT id_budget, created_by, period_month, period_year, status FROM ppx_monthly_budget WHERE id_budget = $id_budget LIMIT 1");
+$mb_q = mysqli_query($conn, "SELECT id_budget, created_by, period_month, period_year, status, total_allocation, approved_allocation, master_id, master_allocation, master_allocated FROM ppx_monthly_budget WHERE id_budget = $id_budget LIMIT 1");
 if (!$mb_q || mysqli_num_rows($mb_q) === 0) {
     $_SESSION['error'] = 'Anggaran bulanan tidak ditemukan.';
     header("Location: dashboard.php");
@@ -173,13 +183,9 @@ if ($action === 'upload_nota_susulan') {
         $merged_bf   = array_values(array_filter(array_merge($existing_bf, $uploaded_ns)));
         $bf_safe     = mysqli_real_escape_string($conn, implode(',', $merged_bf));
 
-        $ns_note = " [Nota susulan diunggah " . date('d/m/Y H:i') . "]";
-        $cat_safe = mysqli_real_escape_string($conn, $r_tr['catatan'] . $ns_note);
-
         mysqli_query($conn, "UPDATE ppx_realisasi_detail2 SET 
                                 nota_susulan_files = '$ns_safe',
                                 bukti_files = '$bf_safe',
-                                catatan = '$cat_safe',
                                 updated_at = NOW()
                              WHERE id_real_detail = $id_real_detail");
         $_SESSION['success'] = "Nota susulan untuk {$r_tr['no_realisasi']} berhasil diunggah.";
@@ -190,11 +196,24 @@ if ($action === 'upload_nota_susulan') {
     exit();
 }
 
-// Input transaksi baru/edit hanya boleh setelah budget sampai tahap "Finance (Realisasi)" (atau sudah "Active")
-if (!in_array($budget['status'], ['Finance (Realisasi)', 'Active'])) {
-    $_SESSION['error'] = "Belum bisa input transaksi. Status anggaran masih \"{$budget['status']}\", realisasi baru bisa diinput setelah sampai tahap \"Finance (Realisasi)\".";
+// Input transaksi baru/edit boleh setelah anggaran di-approve Asmen / Manager ('Finance (Realisasi)' atau 'Active')
+$is_budget_approved = in_array($budget['status'], ['Active', 'Finance (Realisasi)'], true);
+if (!$is_budget_approved) {
+    $_SESSION['error'] = "Belum bisa input transaksi. Status anggaran masih \"{$budget['status']}\", transaksi baru bisa diinput setelah disetujui oleh Asmen / Manager.";
     header("Location: $redirect");
     exit();
+}
+
+// Cegah dobel-potong saldo: kalau transaksi BARU (bukan edit) dan budget ini sudah pernah
+// direalisasikan lewat sistem Upload Bukti Transfer (z_approval_budget_finance), tolak.
+if ($id_real_detail <= 0 && in_array($action, ['submit', 'draft'])) {
+    $chk_transfer = mysqli_query($conn, "SELECT COUNT(*) as c FROM ppx_budget_realisasi WHERE id_budget = $id_budget");
+    $row_transfer = $chk_transfer ? mysqli_fetch_assoc($chk_transfer) : ['c' => 0];
+    if ((int)$row_transfer['c'] > 0) {
+        $_SESSION['error'] = 'Budget ini sudah direalisasikan lewat sistem Upload Bukti Transfer (Approval Budget Finance). Tidak bisa input transaksi BKK/BKM lagi di sini supaya saldo tidak terpotong dua kali.';
+        header("Location: $redirect");
+        exit();
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,23 +263,135 @@ if (!empty($_FILES['bukti']['name'][0])) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 5. Cek Threshold Approval (Fase 2 Item 7)
+// 5. Cek Threshold Approval & Aturan BKM Anggaran Kas Besar
 // ─────────────────────────────────────────────────────────────────────────────
 $items_detail_ids = $_POST['item_detail_id'] ?? [];
+$items_nb_cats    = $_POST['non_budget_category_id'] ?? [];
+$items_bkm_kat    = $_POST['bkm_kategori'] ?? [];
 $items_keterangan = $_POST['item_keterangan'] ?? [];
 $items_jumlah     = $_POST['item_jumlah'] ?? [];
 
+$allowed_bkm_kategories = ['Anggaran Kas Besar', 'Anggaran Kas Kecil GA', 'Non Budget'];
+$first_bkm_kat_raw = trim((string)($items_bkm_kat[0] ?? ''));
+if ($jenis_transaksi === 'BKM' && $first_bkm_kat_raw === '' && in_array($dibayar_kepada, $allowed_bkm_kategories, true)) {
+    $first_bkm_kat_raw = $dibayar_kepada;
+    $items_bkm_kat[0]  = $dibayar_kepada;
+}
+$is_bkm_kategori   = ($jenis_transaksi === 'BKM' && in_array($first_bkm_kat_raw, $allowed_bkm_kategories, true));
+
+if ($jenis_transaksi === 'BKM' && empty($first_bkm_kat_raw) && empty((int)($items_detail_ids[0] ?? 0))) {
+    $_SESSION['error'] = 'Silakan pilih Diterima Dari / Kategori BKM (Anggaran Kas Besar / Anggaran Kas Kecil GA / Non Budget).';
+    header("Location: $redirect");
+    exit();
+}
+
+// Bukti wajib untuk transaksi BKM baru (atau edit bila belum ada bukti lama)
+if ($jenis_transaksi === 'BKM' && empty($new_files)) {
+    $has_old_bukti = false;
+    if ($id_real_detail > 0) {
+        $q_ob = mysqli_query($conn, "SELECT bukti_files FROM ppx_realisasi_detail2 WHERE id_real_detail = $id_real_detail AND id_budget = $id_budget LIMIT 1");
+        if ($q_ob && $rob = mysqli_fetch_assoc($q_ob)) {
+            $has_old_bukti = !empty(trim((string)($rob['bukti_files'] ?? '')));
+        }
+    }
+    if (!$has_old_bukti) {
+        $_SESSION['error'] = 'Bukti nota / kwitansi wajib diunggah untuk transaksi BKM!';
+        header("Location: $redirect");
+        exit();
+    }
+}
+
+// BKM kategori 'Non Budget' wajib memilih Pengajuan PPX yang sudah disetujui
+$no_ppx_ref = trim((string)($_POST['no_ppx_ref'] ?? ''));
+if ($is_bkm_kategori && $first_bkm_kat_raw === 'Non Budget') {
+    if ($no_ppx_ref === '') {
+        $_SESSION['error'] = 'Untuk BKM kategori Non Budget, Anda wajib memilih Nomor Pengajuan PPX yang sudah disetujui terlebih dahulu!';
+        header("Location: $redirect");
+        exit();
+    }
+    $allowed_ppx = get_approved_ppx_for_bkm_non_budget($conn, (int)$budget['created_by'], $id_real_detail, $is_admin);
+    $valid_ppx = false;
+    foreach ($allowed_ppx as $ap) {
+        if ($ap['no_ppx'] === $no_ppx_ref) {
+            $valid_ppx = true;
+            break;
+        }
+    }
+    if (!$valid_ppx) {
+        $_SESSION['error'] = "Nomor Pengajuan PPX ($no_ppx_ref) tidak valid, belum disetujui (Uang Muka / Selesai), atau sudah pernah dipakai BKM Non Budget.";
+        header("Location: $redirect");
+        exit();
+    }
+} else {
+    $no_ppx_ref = '';
+}
+
 $items_check = [];
 $total_input_nominal = 0;
-foreach ($items_detail_ids as $idx => $det_id) {
+$has_planned_bkk_item = false;
+$has_non_budget_bkk_item = false;
+foreach ($items_detail_ids as $idx => $det_raw) {
+    $det_str = trim((string)$det_raw);
     $raw_amt = str_replace('.', '', $items_jumlah[$idx] ?? '0');
     $amt_val = max(0, (float)$raw_amt);
-    if ($amt_val > 0) {
+    if ($amt_val <= 0) continue;
+
+    $is_nb = ($jenis_transaksi === 'BKK' && $det_str === 'NON_BUDGET');
+    if ($is_nb) {
+        $nb_cat = (int)($items_nb_cats[$idx] ?? 0);
+        if ($nb_cat <= 0) {
+            $_SESSION['error'] = 'Silakan pilih Kategori Biaya untuk pengeluaran Di Luar Anggaran (Non-Budget).';
+            header("Location: $redirect");
+            exit();
+        }
+        $has_non_budget_bkk_item = true;
         $items_check[] = [
-            'id_detail' => (int)$det_id,
-            'nominal'   => $amt_val
+            'id_detail'     => 0,
+            'is_non_budget' => true,
+            'id_category_nb'=> $nb_cat,
+            'nominal'       => $amt_val,
         ];
-        $total_input_nominal += $amt_val;
+    } else {
+        $det_int = (int)$det_str;
+        if ($jenis_transaksi === 'BKK' && $det_int > 0) {
+            $has_planned_bkk_item = true;
+        }
+        $items_check[] = [
+            'id_detail'     => $det_int,
+            'is_non_budget' => false,
+            'nominal'       => $amt_val,
+        ];
+    }
+    $total_input_nominal += $amt_val;
+}
+
+// Kunci realisasi BKK sampai ada BKM masuk:
+// - BKM 'Anggaran Kas Besar' membuka semua BKK (termasuk item rencana anggaran & Non-Budget)
+// - BKM 'Non Budget' / 'Anggaran Kas Kecil GA' membuka BKK Non-Budget
+if ($jenis_transaksi === 'BKK' && in_array($action, ['submit', 'draft'], true)) {
+    $q_bkm_unlock = mysqli_query($conn, "
+        SELECT
+            COALESCE(SUM(CASE WHEN bkm_kategori IN ('Anggaran Kas Besar', 'Anggaran Besar') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END), 0) AS bkm_besar,
+            COALESCE(SUM(CASE WHEN bkm_kategori IN ('Anggaran Kas Besar', 'Anggaran Besar', 'Anggaran Kas Kecil GA', 'Anggaran GA', 'Non Budget') THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END), 0) AS bkm_any
+        FROM ppx_realisasi_detail2
+        WHERE id_budget = $id_budget
+          AND jenis_transaksi = 'BKM'
+          AND status = 'Disetujui'
+          AND COALESCE(delete_status, 'None') <> 'Approved'
+    ");
+    $r_bkm_u = $q_bkm_unlock ? mysqli_fetch_assoc($q_bkm_unlock) : ['bkm_besar' => 0, 'bkm_any' => 0];
+    $bkm_besar_val = (float)($r_bkm_u['bkm_besar'] ?? 0);
+    $bkm_any_val   = (float)($r_bkm_u['bkm_any'] ?? 0);
+
+    if ($bkm_any_val <= 0) {
+        $_SESSION['error'] = 'Belum bisa melakukan realisasi (BKK). Silakan input BKM penerimaan kas beserta nominal & buktinya terlebih dahulu.';
+        header("Location: $redirect");
+        exit();
+    }
+    if ($has_planned_bkk_item && $bkm_besar_val <= 0) {
+        $_SESSION['error'] = 'Realisasi item anggaran rencana membutuhkan BKM Anggaran Kas Besar terlebih dahulu (atau gunakan pilihan Di Luar Anggaran / Non-Budget).';
+        header("Location: $redirect");
+        exit();
     }
 }
 
@@ -270,7 +401,43 @@ $threshold_reasons = [];
 
 if ($action === 'draft') {
     $status_baru = 'Draft';
+} elseif ($is_bkm_kategori && $first_bkm_kat_raw === 'Anggaran Kas Besar') {
+    // BKM Penerimaan Anggaran Kas Besar langsung disetujui agar realisasi BKK dapat langsung berjalan
+    $status_baru = 'Disetujui';
+    $is_auto_approved = true;
+    $catatan_auto_approval = 'Disetujui Otomatis (BKM Penerimaan Anggaran Kas Besar)';
 } else {
+    // Validasi batas dana cair bertahap dari Master Budget sebelum submit BKK
+    $pagu_target = isset($budget['approved_allocation']) && $budget['approved_allocation'] !== null
+        ? (float)$budget['approved_allocation']
+        : (float)$budget['total_allocation'];
+    $dana_cair_master = (float)($budget['master_allocation'] ?? 0);
+    $is_bertahap = !empty($budget['master_id']) && $dana_cair_master > 0
+        && ((int)($budget['master_allocated'] ?? 0) === 0 || $dana_cair_master < ($pagu_target - 0.01));
+
+    if ($is_bertahap && $jenis_transaksi === 'BKK') {
+        $excl_sql = $id_real_detail > 0 ? " AND id_real_detail != " . (int)$id_real_detail : "";
+        $q_cap = mysqli_query($conn, "
+            SELECT
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND status = 'Disetujui' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_app,
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') AND status = 'Disetujui' THEN (CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) ELSE 0 END), 0) AS bkm_app,
+                COALESCE(SUM(CASE WHEN jenis_transaksi = 'BKK' AND status = 'Menunggu Approval' THEN nominal_realisasi ELSE 0 END), 0) AS bkk_pend
+            FROM ppx_realisasi_detail2
+            WHERE id_budget = $id_budget
+              AND COALESCE(delete_status, 'None') <> 'Approved'
+              $excl_sql
+        ");
+        $r_cap = $q_cap ? mysqli_fetch_assoc($q_cap) : ['bkk_app' => 0, 'bkm_app' => 0, 'bkk_pend' => 0];
+        $net_committed  = max(0, (float)$r_cap['bkk_app'] - (float)$r_cap['bkm_app']) + (float)$r_cap['bkk_pend'];
+        $sisa_dana_cair = max(0, $dana_cair_master - $net_committed);
+
+        if ($total_input_nominal > ($sisa_dana_cair + 0.01)) {
+            $_SESSION['error'] = "Nominal BKK (Rp " . number_format($total_input_nominal, 0, ',', '.') . ") melebihi sisa dana Master yang sudah cair saat ini (Rp " . number_format($sisa_dana_cair, 0, ',', '.') . " dari total cair Rp " . number_format($dana_cair_master, 0, ',', '.') . "). Silakan sesuaikan nominal atau tunggu penyaluran tahap berikutnya.";
+            header("Location: $redirect");
+            exit();
+        }
+    }
+
     // Aksi submit transaksi
     $threshold = check_realisasi_threshold($conn, $id_budget, $items_check, $jenis_transaksi);
     if (!$threshold['needs_approval']) {
@@ -312,7 +479,26 @@ try {
             throw new Exception("Transaksi ini sedang diproses atau sudah disetujui, tidak dapat diedit langsung.");
         }
 
-        $id_detail_item = !empty($items_detail_ids[0]) ? (int)$items_detail_ids[0] : (int)$existing['id_detail_budget'];
+        $no_transaksi = $existing['no_realisasi'] ?: ('ID #' . $id_real_detail);
+        $raw_det_edit = trim((string)($items_detail_ids[0] ?? ''));
+        $nb_cat_edit  = 0;
+        if ($is_bkm_kategori) {
+            $id_detail_item = 0;
+        } elseif ($raw_det_edit === 'NON_BUDGET') {
+            $id_detail_item = 0;
+            $nb_cat_edit = (int)($items_nb_cats[0] ?? $existing['id_category_non_budget'] ?? 0);
+            if ($nb_cat_edit <= 0) {
+                throw new Exception("Silakan pilih Kategori Biaya Non-Budget.");
+            }
+        } else {
+            $id_detail_item = !empty($items_detail_ids[0]) ? (int)$items_detail_ids[0] : (int)$existing['id_detail_budget'];
+            if ($id_detail_item === 0) {
+                $nb_cat_edit = (int)($items_nb_cats[0] ?? $existing['id_category_non_budget'] ?? 0);
+            }
+        }
+        $nb_cat_sql  = $nb_cat_edit > 0 ? $nb_cat_edit : "NULL";
+        $bkm_kat_val = $is_bkm_kategori ? ("'" . mysqli_real_escape_string($conn, $first_bkm_kat_raw) . "'") : "NULL";
+        $no_ppx_sql  = ($no_ppx_ref !== '') ? ("'" . mysqli_real_escape_string($conn, $no_ppx_ref) . "'") : "NULL";
         $raw_amt        = str_replace('.', '', $items_jumlah[0] ?? '0');
         $amt_val        = max(0, (float)$raw_amt);
         if ($amt_val <= 0) {
@@ -340,9 +526,12 @@ try {
         $app_at_sql  = $is_auto_approved ? "NOW()" : "NULL";
 
         $sql_up = "UPDATE ppx_realisasi_detail2 SET
-                    id_realisasi      = $id_realisasi,
-                    id_detail_budget  = $id_detail_item,
-                    jenis_transaksi   = '$jenis_transaksi',
+                    id_realisasi            = $id_realisasi,
+                    id_detail_budget        = $id_detail_item,
+                    id_category_non_budget  = $nb_cat_sql,
+                    jenis_transaksi         = '$jenis_transaksi',
+                    bkm_kategori            = $bkm_kat_val,
+                    no_ppx_ref              = $no_ppx_sql,
                     tanggal_realisasi = '$tgl_safe',
                     dibayar_kepada    = '$dk_safe',
                     keperluan         = '$kp_safe',
@@ -360,6 +549,15 @@ try {
             throw new Exception("Gagal update transaksi: " . mysqli_error($conn));
         }
 
+        if ($is_auto_approved && $amt_val > 0) {
+            if ($jenis_transaksi === 'BKM') {
+                acc_post_bkm_journal($conn, $id_real_detail);
+            } else {
+                acc_post_bkk_journal($conn, $id_real_detail);
+            }
+            recalc_budget_remaining($conn, $id_budget);
+        }
+
     } else {
         // ─────────────────────────────────────────────────────────────────────
         // B. Create Baru (Form BKK / BKM) — Format Nomor Baru per Cabang
@@ -368,11 +566,8 @@ try {
             throw new Exception("Rincian akun/item biaya harus diisi minimal 1 baris.");
         }
 
+        // Bukti nota opsional saat create/submit; nota dapat menyusul lewat unggah Nota Susulan
         $merged_files = $new_files;
-        if ($action === 'submit' && empty($merged_files)) {
-            throw new Exception("Bukti nota / kwitansi wajib diupload saat mengirim transaksi.");
-        }
-
         $bukti_safe = mysqli_real_escape_string($conn, implode(',', $merged_files));
         
         // Nomor Transaksi Format Baru: BKK/JKT-21-01/2027/01/0002
@@ -387,9 +582,25 @@ try {
         $app_at_sql  = $is_auto_approved ? "NOW()" : "NULL";
 
         $inserted_count = 0;
-        foreach ($items_detail_ids as $idx => $det_id) {
-            $det_id = (int)$det_id;
-            if ($det_id <= 0) continue;
+        $row_count = max(count($items_detail_ids), count($items_bkm_kat), count($items_jumlah));
+        for ($idx = 0; $idx < $row_count; $idx++) {
+            $det_raw = trim((string)($items_detail_ids[$idx] ?? ''));
+            $det_id = (int)$det_raw;
+            $row_kat_raw = trim((string)($items_bkm_kat[$idx] ?? ''));
+            $is_row_bkm_kat = ($jenis_transaksi === 'BKM' && in_array($row_kat_raw, $allowed_bkm_kategories, true));
+            $is_row_nb_bkk  = ($jenis_transaksi === 'BKK' && $det_raw === 'NON_BUDGET');
+            $nb_cat_sql     = "NULL";
+
+            if ($is_row_bkm_kat) {
+                $det_id = 0;
+            } elseif ($is_row_nb_bkk) {
+                $det_id = 0;
+                $nb_cat_id = (int)($items_nb_cats[$idx] ?? 0);
+                if ($nb_cat_id <= 0) continue;
+                $nb_cat_sql = $nb_cat_id;
+            } elseif ($det_id <= 0) {
+                continue;
+            }
 
             $raw_amt = str_replace('.', '', $items_jumlah[$idx] ?? '0');
             $amt_val = max(0, (float)$raw_amt);
@@ -401,18 +612,22 @@ try {
             }
 
             // Jika BKK: masuk ke nominal_realisasi (pengeluaran)
-            // Jika BKM: masuk ke uang_kembali (penerimaan/kembalian)
+            // Jika BKM: masuk ke uang_kembali (penerimaan)
             $nom_val = ($jenis_transaksi === 'BKK') ? $amt_val : 0;
             $uk_val  = ($jenis_transaksi === 'BKM') ? $amt_val : 0;
+            $bkm_kat_sql = $is_row_bkm_kat ? ("'" . mysqli_real_escape_string($conn, $row_kat_raw) . "'") : "NULL";
+            $no_ppx_sql  = ($is_row_bkm_kat && $row_kat_raw === 'Non Budget' && $no_ppx_ref !== '')
+                ? ("'" . mysqli_real_escape_string($conn, $no_ppx_ref) . "'")
+                : "NULL";
 
             $sql_ins = "INSERT INTO ppx_realisasi_detail2 
-                        (id_realisasi, id_budget, no_realisasi, jenis_transaksi, dibayar_kepada, keperluan,
-                         id_detail_budget, tanggal_realisasi, nominal_realisasi, uang_kembali, catatan, bukti_files,
+                        (id_realisasi, id_budget, no_realisasi, jenis_transaksi, bkm_kategori, no_ppx_ref, dibayar_kepada, keperluan,
+                         id_detail_budget, id_category_non_budget, tanggal_realisasi, nominal_realisasi, uang_kembali, catatan, bukti_files,
                          status, catatan_approval, approved_by, approved_at,
                          created_by, created_at, updated_at)
                         VALUES 
-                        ($id_realisasi, $id_budget, '$no_transaksi', '$jenis_transaksi', '$dk_safe', '$kp_safe',
-                         $det_id, '$tgl_safe', $nom_val, $uk_val, '$line_ket', '$bukti_safe',
+                        ($id_realisasi, $id_budget, '$no_transaksi', '$jenis_transaksi', $bkm_kat_sql, $no_ppx_sql, '$dk_safe', '$kp_safe',
+                         $det_id, $nb_cat_sql, '$tgl_safe', $nom_val, $uk_val, '$line_ket', '$bukti_safe',
                          '$st_safe', $cat_app_sql, NULL, $app_at_sql,
                          $user_id, NOW(), NOW())";
             if (!mysqli_query($conn, $sql_ins)) {
@@ -428,6 +643,7 @@ try {
                 } else {
                     acc_post_bkk_journal($conn, $inserted_id);
                 }
+                recalc_budget_remaining($conn, $id_budget);
             }
         }
 
@@ -440,9 +656,9 @@ try {
     // C. Sinkronisasi Header Realisasi Bulanan
     // ─────────────────────────────────────────────────────────────────────────
     $q_sum = mysqli_query($conn, "SELECT 
-        SUM(CASE WHEN status = 'Disetujui' AND delete_status != 'Approved' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) as total_approved,
-        COUNT(CASE WHEN status = 'Menunggu Approval' AND delete_status != 'Approved' THEN 1 END) as pending_cnt,
-        COUNT(CASE WHEN status = 'Ditolak' AND delete_status != 'Approved' THEN 1 END) as rejected_cnt
+        SUM(CASE WHEN status = 'Disetujui' AND COALESCE(delete_status, 'None') <> 'Approved' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) as total_approved,
+        COUNT(CASE WHEN status = 'Menunggu Approval' AND COALESCE(delete_status, 'None') <> 'Approved' THEN 1 END) as pending_cnt,
+        COUNT(CASE WHEN status = 'Ditolak' AND COALESCE(delete_status, 'None') <> 'Approved' THEN 1 END) as rejected_cnt
     FROM ppx_realisasi_detail2 WHERE id_budget = $id_budget");
     $sum_data    = mysqli_fetch_assoc($q_sum);
     $tot_app     = (float)($sum_data['total_approved'] ?? 0);
@@ -464,10 +680,17 @@ try {
                             updated_at = NOW()
                          WHERE id_realisasi = $id_realisasi");
 
+    // Aktifkan status anggaran jika masih 'Finance (Realisasi)' saat BKM Anggaran Kas Besar disetujui
+    if ($is_bkm_kategori && $first_bkm_kat_raw === 'Anggaran Kas Besar' && $status_baru === 'Disetujui' && $budget['status'] === 'Finance (Realisasi)') {
+        mysqli_query($conn, "UPDATE ppx_monthly_budget SET status = 'Active' WHERE id_budget = $id_budget AND status = 'Finance (Realisasi)'");
+    }
+
     mysqli_commit($conn);
 
     if ($action === 'submit') {
-        if ($is_auto_approved) {
+        if ($is_bkm_kategori && $first_bkm_kat_raw === 'Anggaran Kas Besar') {
+            $_SESSION['success'] = "BKM Anggaran Kas Besar ($no_transaksi) sebesar Rp " . number_format($total_input_nominal, 0, ',', '.') . " berhasil disimpan. Realisasi (BKK) sekarang sudah aktif dan dapat digunakan!";
+        } elseif ($is_auto_approved) {
             $_SESSION['success'] = "Transaksi $jenis_transaksi ($no_transaksi) berhasil disimpan dan DISETUJUI OTOMATIS (nominal <= Rp 5.000.000 & dalam alokasi pagu anggaran).";
         } else {
             $reason_txt = !empty($threshold_reasons) ? ' (' . implode('; ', $threshold_reasons) . ')' : '';

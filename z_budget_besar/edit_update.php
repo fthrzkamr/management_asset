@@ -46,7 +46,10 @@ try {
         $qty    = max(1, intval($it['qty'] ?? 1));
         $satuan = trim($it['satuan'] ?? '');
         $harga  = intval(str_replace(['Rp','rp','RP','.',' ',','], '', $it['harga'] ?? '0'));
-        $subtotal = $qty * $harga;
+        // Jumlah Hari / Jumlah Minggu: kosong dianggap pengali 1 (tidak mengosongkan total)
+        $hari   = (isset($it['jumlah_hari'])   && $it['jumlah_hari']   !== '') ? max(0, intval($it['jumlah_hari']))   : 1;
+        $minggu = (isset($it['jumlah_minggu']) && $it['jumlah_minggu'] !== '') ? max(0, intval($it['jumlah_minggu'])) : 1;
+        $subtotal = $qty * $hari * $minggu * $harga;
 
         if (empty($rincian) && $subtotal <= 0) continue;
         if ($cat <= 0) throw new Exception("Item '$rincian' tidak memiliki kategori.");
@@ -108,9 +111,12 @@ try {
         $qty    = max(1, intval($it['qty'] ?? 1));
         $satuan = trim($it['satuan'] ?? '');
         $harga  = intval(str_replace(['Rp','rp','RP','.',' ',','], '', $it['harga'] ?? '0'));
-        $subtotal = $qty * $harga;
         $jumlah_hari   = intval($it['jumlah_hari']   ?? 0);
         $jumlah_minggu = intval($it['jumlah_minggu'] ?? 0);
+        // Jumlah Hari / Jumlah Minggu: kosong dianggap pengali 1 (tidak mengosongkan total)
+        $hari   = $jumlah_hari   > 0 ? $jumlah_hari   : 1;
+        $minggu = $jumlah_minggu > 0 ? $jumlah_minggu : 1;
+        $subtotal = $qty * $hari * $minggu * $harga;
         if ($cat <= 0 || empty($rincian) || $subtotal <= 0) continue;
 
         $id_item = $catItemIds[$cat] ?? 'NULL';

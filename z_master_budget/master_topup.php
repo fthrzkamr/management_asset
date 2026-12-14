@@ -58,7 +58,25 @@ $result = $budgetService->topupMasterBudget(
 );
 
 if ($result['success']) {
-    header('Location: dashboard.php?success=' . urlencode($result['message']));
+    $successMsg = $result['message'];
+
+    // Jika user juga mencentang anggaran bulanan cabang untuk disalurkan saat top-up ini
+    $topup_commit_ids = isset($_POST['topup_commit_budget_id']) && is_array($_POST['topup_commit_budget_id']) ? $_POST['topup_commit_budget_id'] : [];
+    if (!empty($topup_commit_ids) && !empty($master_id)) {
+        $allocRes = $budgetService->allocateToMonthlyBudgets(
+            $master_id,
+            $topup_commit_ids,
+            $_POST['topup_commit_amount'] ?? [],
+            intval($_SESSION['id_user']),
+            $created_by,
+            'Alokasi saat top-up master'
+        );
+        $successMsg .= $allocRes['success']
+            ? ' | ' . $allocRes['message']
+            : ' | Peringatan alokasi: ' . $allocRes['message'];
+    }
+
+    header('Location: dashboard.php?success=' . urlencode($successMsg));
 } else {
     header('Location: dashboard.php?error=' . urlencode($result['message']));
 }

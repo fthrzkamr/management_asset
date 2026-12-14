@@ -52,46 +52,51 @@ $realisasi_query = "SELECT * FROM ppx_realisasi WHERE no_ppx = '$no_ppx' ORDER B
 $realisasi_result = mysqli_query($conn, $realisasi_query);
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Detail PPX - <?= htmlspecialchars($no_ppx) ?></title>
-    
-    <link rel="stylesheet" href="../assets/plugins/fontawesome-free/css/all.min.css">
-    <link rel="stylesheet" href="../dist/css/adminlte.min.css">
+    <link rel="icon" href="../assets/img/dua.png" type="image/png">
+    <?php
+    $layout_dir = realpath(__DIR__ . '/../layouts');
+    if ($layout_dir && file_exists($layout_dir . '/header_css.php')) {
+        include $layout_dir . '/header_css.php';
+    }
+    ?>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
-<body class="hold-transition sidebar-mini">
-<div class="wrapper">
-    
-    <?php include '../layouts/navbar.php'; ?>
+<body>
+<div class="main-wrapper">
+    <?php
+    if ($layout_dir && file_exists($layout_dir . '/navbar.php')) {
+        include $layout_dir . '/navbar.php';
+    }
+    ?>
 
-    <div class="content-wrapper">
-        <section class="content-header">
-            <div class="container-fluid">
-                <div class="row mb-2">
-                    <div class="col-sm-6">
-                        <h1>Detail PPX</h1>
-                    </div>
-                    <div class="col-sm-6">
-                        <ol class="breadcrumb float-sm-right">
-                            <li class="breadcrumb-item"><a href="dashboard.php">Dashboard</a></li>
-                            <li class="breadcrumb-item active">Detail PPX</li>
-                        </ol>
+    <div class="page-wrapper">
+        <div class="content container-fluid">
+            <div class="page-header">
+                <div class="row align-items-center">
+                    <div class="col">
+                        <h3 class="page-title mb-2">Detail PPX</h3>
+                        <ul class="breadcrumb mb-2">
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="dashboard.php">Approval PPX HR</a></li>
+                            <li class="breadcrumb-item active"><?= htmlspecialchars($ppx['no_ppx']) ?></li>
+                        </ul>
                     </div>
                 </div>
             </div>
-        </section>
 
-        <section class="content">
-            <div class="container-fluid">
-                <div class="row">
-                    <div class="col-md-12">
-                        <div class="card">
-                            <div class="card-header">
-                                <h3 class="card-title">Informasi PPX: <?= htmlspecialchars($ppx['no_ppx']) ?></h3>
-                            </div>
-                            <div class="card-body">
+            <div class="row">
+                <div class="col-md-12">
+                    <div class="card">
+                        <div class="card-header">
+                            <h4 class="card-title mb-0">Informasi PPX: <?= htmlspecialchars($ppx['no_ppx']) ?></h4>
+                        </div>
+                        <div class="card-body">
+                            <div class="table-responsive">
                                 <table class="table table-bordered">
                                     <tr>
                                         <th width="200">No PPX</th>
@@ -111,7 +116,7 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                     </tr>
                                     <tr>
                                         <th>Divisi</th>
-                                        <td><?= htmlspecialchars($ppx['nama_divisi']) ?></td>
+                                        <td><?= htmlspecialchars($ppx['nama_divisi'] ?? '-') ?></td>
                                     </tr>
                                     <tr>
                                         <th>Cabang</th>
@@ -130,8 +135,10 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                         </td>
                                     </tr>
                                 </table>
+                            </div>
 
-                                <h4 class="mt-4">Detail Item</h4>
+                            <h5 class="mt-4 mb-2 font-weight-bold">Detail Item</h5>
+                            <div class="table-responsive">
                                 <table class="table table-bordered table-striped">
                                     <thead>
                                         <tr>
@@ -148,8 +155,8 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                         <?php 
                                         $no = 1;
                                         $grand_total = 0;
-                                        while ($item = mysqli_fetch_assoc($items_result)): 
-                                            $grand_total += $item['total_harga'];
+                                        if ($items_result) while ($item = mysqli_fetch_assoc($items_result)): 
+                                            $grand_total += (float)$item['total_harga'];
                                         ?>
                                             <tr>
                                                 <td><?= $no++ ?></td>
@@ -157,8 +164,8 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                                 <td><?= htmlspecialchars($item['rincian']) ?></td>
                                                 <td><?= $item['jumlah'] ?></td>
                                                 <td><?= htmlspecialchars($item['satuan']) ?></td>
-                                                <td>Rp <?= number_format($item['harga_satuan'], 0, ',', '.') ?></td>
-                                                <td>Rp <?= number_format($item['total_harga'], 0, ',', '.') ?></td>
+                                                <td>Rp <?= number_format((float)$item['harga_satuan'], 0, ',', '.') ?></td>
+                                                <td>Rp <?= number_format((float)$item['total_harga'], 0, ',', '.') ?></td>
                                             </tr>
                                         <?php endwhile; ?>
                                         <tr>
@@ -167,9 +174,11 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                         </tr>
                                     </tbody>
                                 </table>
+                            </div>
 
-                                <?php if (mysqli_num_rows($realisasi_result) > 0): ?>
-                                    <h4 class="mt-4">Realisasi</h4>
+                            <?php if ($realisasi_result && mysqli_num_rows($realisasi_result) > 0): ?>
+                                <h5 class="mt-4 mb-2 font-weight-bold">Realisasi</h5>
+                                <div class="table-responsive">
                                     <table class="table table-bordered">
                                         <thead>
                                             <tr>
@@ -181,36 +190,29 @@ $realisasi_result = mysqli_query($conn, $realisasi_query);
                                         <tbody>
                                             <?php while ($real = mysqli_fetch_assoc($realisasi_result)): ?>
                                                 <tr>
-                                                    <td><?= date('d/m/Y', strtotime($real['tanggal_realisasi'])) ?></td>
-                                                    <td>Rp <?= number_format($real['nominal_realisasi'], 0, ',', '.') ?></td>
-                                                    <td><?= htmlspecialchars($real['keterangan']) ?></td>
+                                                    <td><?= !empty($real['tanggal_realisasi']) ? date('d/m/Y', strtotime($real['tanggal_realisasi'])) : '-' ?></td>
+                                                    <td>Rp <?= number_format((float)($real['total_realisasi'] ?? 0), 0, ',', '.') ?></td>
+                                                    <td><?= htmlspecialchars($real['keterangan_realisasi'] ?? ($real['keperluan'] ?? '-')) ?></td>
                                                 </tr>
                                             <?php endwhile; ?>
                                         </tbody>
                                     </table>
-                                <?php endif; ?>
-                            </div>
-                            <div class="card-footer">
-                                <a href="dashboard.php" class="btn btn-secondary">
-                                    <i class="fas fa-arrow-left"></i> Kembali
-                                </a>
-                                <a href="print_laporan.php?no_ppx=<?= urlencode($no_ppx) ?>" 
-                                   class="btn btn-primary" target="_blank">
-                                    <i class="fas fa-print"></i> Print
-                                </a>
-                            </div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <div class="card-footer">
+                            <a href="dashboard.php" class="btn btn-secondary">
+                                <i class="fas fa-arrow-left"></i> Kembali
+                            </a>
+                            <a href="print_laporan.php?no_ppx=<?= urlencode($no_ppx) ?>" 
+                               class="btn btn-primary" target="_blank">
+                                <i class="fas fa-print"></i> Print
+                            </a>
                         </div>
                     </div>
                 </div>
             </div>
-        </section>
-    </div>
-
+        </div>
     <?php include '../layouts/footer.php'; ?>
-</div>
-
-<script src="../assets/plugins/jquery/jquery.min.js"></script>
-<script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-<script src="../dist/js/adminlte.min.js"></script>
 </body>
 </html>

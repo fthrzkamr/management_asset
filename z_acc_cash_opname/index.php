@@ -3,25 +3,35 @@ require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
 require_once __DIR__ . '/../dist/config/acc_helper.php';
 require_once __DIR__ . '/../dist/config/ppx_helper.php';
+require_once __DIR__ . '/scope_helper.php';
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('realisasi_ppx', 'read');
+$auth->requirePermission('acc_cash_opname', 'read');
 
 init_acc_fase3_db($conn);
 init_ppx_fase2_db($conn);
 
-$user_id = (int)$_SESSION['id_user'];
-$is_admin = $auth->isSuperAdmin();
+$user_id    = (int)$_SESSION['id_user'];
+$is_admin   = $auth->isSuperAdmin();
+$has_global = cash_opname_has_global_access($auth);
+$user_cab   = cash_opname_get_user_cabang_ppx($conn, $user_id);
 
 $filter_cabang = isset($_GET['cabang']) ? (int)$_GET['cabang'] : 0;
 $filter_status = trim($_GET['status'] ?? '');
 $filter_month  = trim($_GET['bulan'] ?? date('Y-m'));
 
 $where = ["1=1"];
+if (!$has_global && $user_cab !== null) {
+    $cid = (int)$user_cab['id_cabang_ppx'];
+    $where[] = "(co.id_cabang_ppx = $cid OR co.created_by = $user_id)";
+    $filter_cabang = $cid;
+} elseif (!$has_global) {
+    $where[] = "co.created_by = $user_id";
+}
 if ($filter_cabang > 0) {
     $where[] = "co.id_cabang_ppx = $filter_cabang";
 }
@@ -37,9 +47,13 @@ $where_sql = implode(' AND ', $where);
 $opnames_q = mysqli_query($conn, "
     SELECT co.*, pmc.nama_cabang, pmc.kode_cabang,
            u1.nama_user AS pembuat, u2.nama_user AS approver,
-           jh.no_jurnal
+           jh.no_jurnal,
+           mu.no_upload AS mutasi_no_upload,
+           kc.kode_akun AS coa_kode, kc.nama_akun AS coa_nama
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
+    LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
+    LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     LEFT JOIN acc_jurnal_header jh ON co.id_jurnal_penyesuaian = jh.id_jurnal
@@ -67,9 +81,35 @@ if ($opnames_q) {
 }
 
 // Master Cabang untuk filter
-$cabang_list_q = mysqli_query($conn, "SELECT id_cabang_ppx, kode_cabang, nama_cabang FROM ppx_master_cabang WHERE status = 'Aktif' ORDER BY nama_cabang ASC");
+$cab_where = "status = 'Aktif'";
+if (!$has_global && $user_cab !== null) {
+    $cab_where .= " AND id_cabang_ppx = " . (int)$user_cab['id_cabang_ppx'];
+}
+$cabang_list_q = mysqli_query($conn, "SELECT id_cabang_ppx, kode_cabang, nama_cabang FROM ppx_master_cabang WHERE $cab_where ORDER BY nama_cabang ASC");
 $cabang_options = [];
-while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
+if ($cabang_list_q) {
+    while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
+}
+
+// Daftar Mutasi Rekening Cabang (Read-Only untuk pengecekan pengaju cabang)
+if ($has_global) {
+    $mutasi_uploads = cash_opname_get_mutasi_uploads($conn, null);
+    if ($filter_cabang > 0) {
+        $mutasi_uploads = array_values(array_filter($mutasi_uploads, function($mu) use ($cabang_options, $filter_cabang) {
+            $haystack = trim(($mu['nama_akun'] ?? '') . ' ' . ($mu['nama_kas_cabang'] ?? '') . ' ' . ($mu['peruntukan'] ?? ''));
+            $eff_cab = cash_opname_resolve_cabang_id(
+                $cabang_options,
+                (int)($mu['id_cabang_ppx'] ?: ($mu['coa_id_cabang_ppx'] ?? 0)),
+                $haystack
+            );
+            return $eff_cab === $filter_cabang;
+        }));
+    }
+} elseif ($user_cab !== null) {
+    $mutasi_uploads = cash_opname_get_mutasi_uploads($conn, $user_cab);
+} else {
+    $mutasi_uploads = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -78,10 +118,7 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Cash Opname Mingguan – Accounting PT DFM</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
-    <?php
-    $layout_dir = realpath(__DIR__ . '/../layouts');
-    if ($layout_dir && file_exists($layout_dir . '/header_css.php')) include $layout_dir . '/header_css.php';
-    ?>
+    <?php $layout_dir = realpath(__DIR__ . '/../layouts'); ?>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
         .stat-card { border-radius: 10px; border: 1px solid #e2e8f0; background: #fff; padding: 18px 20px; }
@@ -108,15 +145,17 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
                             <i class="fas fa-coins text-warning mr-2"></i> Cash Opname (CO) Mingguan
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item active">Akuntansi</li>
                             <li class="breadcrumb-item active">Cash Opname</li>
                         </ul>
                     </div>
                     <div class="col-sm-4 text-right">
+                        <?php if ($auth->hasPermission('acc_cash_opname', 'create')): ?>
                         <a href="create.php" class="btn btn-primary font-weight-bold shadow-sm">
                             <i class="fas fa-plus mr-1"></i> Buat Cash Opname Baru
                         </a>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
@@ -172,7 +211,9 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
                         <div class="col-md-4 col-sm-6 mb-2 mb-md-0">
                             <label class="small font-weight-bold text-muted mb-1">Filter Cabang</label>
                             <select name="cabang" class="form-control form-control-sm" onchange="this.form.submit()">
-                                <option value="0">-- Semua Cabang --</option>
+                                <?php if ($has_global): ?>
+                                    <option value="0">-- Semua Cabang --</option>
+                                <?php endif; ?>
                                 <?php foreach ($cabang_options as $cb): ?>
                                     <option value="<?= $cb['id_cabang_ppx'] ?>" <?= ($filter_cabang == $cb['id_cabang_ppx']) ? 'selected' : '' ?>>
                                         [<?= $cb['kode_cabang'] ?>] <?= htmlspecialchars($cb['nama_cabang']) ?>
@@ -248,6 +289,12 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
                                         <td>
                                             <strong><?= htmlspecialchars($co['nama_cabang']) ?></strong>
                                             <br><small class="text-muted"><?= htmlspecialchars($co['periode_minggu']) ?></small>
+                                            <?php if (!empty($co['coa_nama'])): ?>
+                                                <br><small class="text-primary font-weight-bold"><?= htmlspecialchars($co['coa_kode'] . ' - ' . $co['coa_nama']) ?></small>
+                                            <?php endif; ?>
+                                            <?php if (!empty($co['mutasi_no_upload'])): ?>
+                                                <br><small class="text-success font-monospace"><i class="fas fa-link mr-1"></i><?= htmlspecialchars($co['mutasi_no_upload']) ?></small>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-right font-weight-bold text-dark">
                                             Rp <?= number_format((float)$co['saldo_buku'], 0, ',', '.') ?>
@@ -278,7 +325,7 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
                                                 <a href="cetak_opname.php?id=<?= $co['id_opname'] ?>" target="_blank" class="btn btn-sm btn-light border text-secondary" title="Cetak Berita Acara">
                                                     <i class="fas fa-print"></i>
                                                 </a>
-                                                <?php if ($is_admin): ?>
+                                                <?php if ($is_admin || $auth->hasPermission('acc_cash_opname', 'delete')): ?>
                                                     <a href="action.php?action=delete_opname&id=<?= $co['id_opname'] ?>" class="btn btn-sm btn-light border text-danger" title="Hapus Opname" data-confirm="Apakah Anda yakin ingin menghapus laporan Cash Opname ini?" data-confirm-type="delete">
                                                         <i class="fas fa-trash-alt"></i>
                                                     </a>
@@ -294,13 +341,90 @@ while ($c = mysqli_fetch_assoc($cabang_list_q)) $cabang_options[] = $c;
                 </div>
             </div>
 
+            <!-- Panel Mutasi Rekening Cabang (Read-Only) -->
+            <div class="card border-0 shadow-sm mt-4" style="border-radius:10px;">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-bottom">
+                    <div>
+                        <h5 class="card-title font-weight-bold mb-0 text-dark">
+                            <i class="fas fa-file-invoice-dollar text-primary mr-2"></i>
+                            Mutasi Rekening <?= (!$has_global && $user_cab) ? 'Cabang ' . htmlspecialchars($user_cab['nama_cabang']) : 'Cabang' ?>
+                            <span class="badge badge-light border ml-1"><?= count($mutasi_uploads) ?> File</span>
+                        </h5>
+                        <small class="text-muted">Data mutasi yang sudah diupload oleh Finance (Read-Only) sebagai dasar saldo buku Cash Opname.</small>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0 table-co">
+                            <thead>
+                                <tr>
+                                    <th width="20%">No Upload &amp; Kas / COA</th>
+                                    <th width="16%">Rentang Periode</th>
+                                    <th width="18%">Bank / Rekening &amp; Peruntukan</th>
+                                    <th width="12%" class="text-right">Uang Masuk</th>
+                                    <th width="12%" class="text-right">Uang Keluar</th>
+                                    <th width="13%" class="text-right">Saldo Akhir</th>
+                                    <th width="9%" class="text-center">Rincian</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (empty($mutasi_uploads)): ?>
+                                    <tr>
+                                        <td colspan="7" class="text-center py-4 text-muted">
+                                            <i class="fas fa-folder-open mr-1"></i> Belum ada data mutasi rekening yang diupload untuk cabang ini.
+                                        </td>
+                                    </tr>
+                                <?php else: ?>
+                                    <?php foreach ($mutasi_uploads as $mu):
+                                        $akun_lbl = !empty($mu['nama_akun']) ? ($mu['kode_akun'] . ' - ' . $mu['nama_akun']) : ($mu['nama_kas_cabang'] ?: '-');
+                                        $per_lbl  = date('d M Y', strtotime($mu['periode_awal'])) . ' - ' . date('d M Y', strtotime($mu['periode_akhir']));
+                                    ?>
+                                    <tr>
+                                        <td>
+                                            <a href="#" class="font-weight-bold text-primary" onclick="openMutasiDetailModal(<?= (int)$mu['id_upload'] ?>); return false;">
+                                                <?= htmlspecialchars($mu['no_upload']) ?>
+                                            </a>
+                                            <br><small class="text-dark font-weight-bold"><?= htmlspecialchars($akun_lbl) ?></small>
+                                        </td>
+                                        <td>
+                                            <span class="font-weight-bold"><?= htmlspecialchars($per_lbl) ?></span>
+                                            <br><small class="text-muted"><?= number_format((int)$mu['total_rows'], 0, ',', '.') ?> transaksi</small>
+                                        </td>
+                                        <td>
+                                            <strong><?= htmlspecialchars($mu['nama_bank'] ?: '-') ?></strong>
+                                            <?= !empty($mu['nomor_rekening']) ? '<span class="text-muted">(' . htmlspecialchars($mu['nomor_rekening']) . ')</span>' : '' ?>
+                                            <br><small class="text-muted"><?= htmlspecialchars($mu['peruntukan'] ?: '-') ?></small>
+                                        </td>
+                                        <td class="text-right font-weight-bold text-success" style="white-space:nowrap;">
+                                            Rp <?= number_format((float)$mu['total_masuk'], 0, ',', '.') ?>
+                                        </td>
+                                        <td class="text-right font-weight-bold text-danger" style="white-space:nowrap;">
+                                            Rp <?= number_format((float)$mu['total_keluar'], 0, ',', '.') ?>
+                                        </td>
+                                        <td class="text-right font-weight-bold text-primary" style="white-space:nowrap;">
+                                            Rp <?= number_format((float)$mu['saldo_akhir'], 0, ',', '.') ?>
+                                        </td>
+                                        <td class="text-center">
+                                            <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="openMutasiDetailModal(<?= (int)$mu['id_upload'] ?>)">
+                                                <i class="fas fa-list-alt mr-1"></i> Rincian
+                                            </button>
+                                        </td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
         </div>
     </div>
 </div>
 
 <?php
-if ($layout_dir && file_exists($layout_dir . '/footer.php'))    include $layout_dir . '/footer.php';
-if ($layout_dir && file_exists($layout_dir . '/footer_js.php')) include $layout_dir . '/footer_js.php';
+include __DIR__ . '/mutasi_detail_modal_partial.php';
+if ($layout_dir && file_exists($layout_dir . '/footer.php')) include $layout_dir . '/footer.php';
 ?>
 </body>
 </html>

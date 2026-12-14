@@ -20,6 +20,12 @@ if (!$id_budget) {
     exit();
 }
 
+// Semua proses approval Asmen Finance wajib melalui halaman Detail
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    header("Location: detail.php?id=" . (int)$id_budget);
+    exit();
+}
+
 // Ambil data budget
 $query = "SELECT mb.*, u.nama_user as creator_name, u.id_cabang as creator_id_cabang, u.divisi as creator_id_divisi, mc.nama_cabang
           FROM ppx_monthly_budget mb

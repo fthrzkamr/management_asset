@@ -9,6 +9,9 @@
  */
 require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
+require_once __DIR__ . '/../dist/config/ppx_helper.php';
+
+init_ppx_fase2_db($conn);
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) { header("Location: ../login.php"); exit(); }
@@ -53,13 +56,14 @@ $q_budgets = mysqli_query($conn, "
     LEFT JOIN (
         SELECT 
             id_budget,
-            SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' THEN nominal_realisasi ELSE 0 END) AS total_approved,
+            SUM(CASE WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) AS total_approved,
             SUM(CASE WHEN status = 'Menunggu Approval' THEN nominal_realisasi ELSE 0 END) AS total_pending,
             COUNT(CASE WHEN status = 'Menunggu Approval' THEN 1 END) AS count_pending,
             COUNT(CASE WHEN status = 'Disetujui' THEN 1 END) AS count_approved,
             COUNT(CASE WHEN status = 'Ditolak' THEN 1 END) AS count_rejected,
             COUNT(*) AS total_entries
         FROM ppx_realisasi_detail2
+        WHERE (delete_status IS NULL OR delete_status != 'Approved')
         GROUP BY id_budget
     ) rd_stats ON rd_stats.id_budget = mb.id_budget
     WHERE mb.status = 'Active' OR COALESCE(rd_stats.total_entries, 0) > 0
@@ -96,16 +100,23 @@ if (!empty($id_budget_all)) {
     }
 
     // Ambil semua entri realisasi untuk budget-budget ini
+    $reals_non_budget = [];
     $q_reals = mysqli_query($conn, "
-        SELECT rd.*, u.nama_user as approver_name
+        SELECT rd.*, u.nama_user as approver_name,
+               bc_nb.category_name AS nb_category_name
         FROM ppx_realisasi_detail2 rd
         LEFT JOIN user_dfm u ON rd.approved_by = u.id_user
+        LEFT JOIN ppx_budget_category bc_nb ON rd.id_category_non_budget = bc_nb.id_category
         WHERE rd.id_budget IN ($bids)
         ORDER BY rd.tanggal_realisasi DESC, rd.id_real_detail DESC
     ");
     if ($q_reals) {
         while ($rl = mysqli_fetch_assoc($q_reals)) {
-            $reals_map[$rl['id_detail_budget']][] = $rl;
+            if (($rl['jenis_transaksi'] ?? 'BKK') === 'BKK' && (int)$rl['id_detail_budget'] === 0) {
+                $reals_non_budget[$rl['id_budget']][] = $rl;
+            } else {
+                $reals_map[$rl['id_detail_budget']][] = $rl;
+            }
         }
     }
 }
@@ -113,12 +124,14 @@ if (!empty($id_budget_all)) {
 /* ───────── 3. Permohonan Hapus Transaksi (Fase 2 Item 8) ──────────────────── */
 $q_del_reqs = mysqli_query($conn, "
     SELECT rd.*, mb.budget_name, mb.period_month, mb.period_year,
-           u.nama_user AS pemohon_name, mc.nama_cabang, mbd.rincian
+           u.nama_user AS pemohon_name, mc.nama_cabang,
+           COALESCE(mbd.rincian, CONCAT('[Non-Budget] ', COALESCE(bc_nb.category_name, 'Di Luar Anggaran'))) AS rincian
     FROM ppx_realisasi_detail2 rd
     JOIN ppx_monthly_budget mb ON rd.id_budget = mb.id_budget
     JOIN user_dfm u ON rd.created_by = u.id_user
     LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
     LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
+    LEFT JOIN ppx_budget_category bc_nb ON rd.id_category_non_budget = bc_nb.id_category
     WHERE rd.delete_status = 'Requested'
     ORDER BY rd.delete_requested_at DESC
 ");
@@ -127,6 +140,133 @@ if ($q_del_reqs) {
     while ($dr = mysqli_fetch_assoc($q_del_reqs)) $del_reqs[] = $dr;
 }
 $cnt_del_req = count($del_reqs);
+
+function render_asmen_realisasi_subtable(array $rows, bool $is_non_budget = false): void {
+    ?>
+    <table class="sub-table">
+        <thead>
+            <tr>
+                <th width="8%">Jenis</th>
+                <th width="14%">No. Transaksi</th>
+                <th width="10%">Tanggal</th>
+                <th width="14%" class="text-right">Nominal</th>
+                <th width="18%">Penerima / Vendor</th>
+                <th width="18%">Keperluan &amp; Catatan</th>
+                <th width="8%">Bukti</th>
+                <th width="10%">Status / Aksi</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($rows as $rl):
+                $rd_id = (int)$rl['id_real_detail'];
+                $st    = $rl['status'];
+                $jenis = $rl['jenis_transaksi'] ?? 'BKK';
+                $is_bkm = ($jenis === 'BKM');
+                $nom_disp = $is_bkm ? (float)($rl['uang_kembali'] ?: $rl['nominal_realisasi']) : (float)$rl['nominal_realisasi'];
+                $del_st = $rl['delete_status'] ?? 'None';
+            ?>
+            <tr>
+                <td>
+                    <?php if ($is_bkm): ?>
+                        <span class="badge badge-success px-2 py-1" style="font-size:11px; font-weight:700;">
+                            <i class="fas fa-arrow-down mr-1"></i> BKM
+                        </span>
+                    <?php else: ?>
+                        <span class="badge badge-primary px-2 py-1" style="font-size:11px; font-weight:700; background:#1e3a8a;">
+                            <i class="fas fa-arrow-up mr-1"></i> BKK
+                        </span>
+                    <?php endif; ?>
+                    <?php if ($is_non_budget): ?>
+                        <div class="mt-1"><span class="badge badge-warning text-dark" style="font-size:10px;">Non-Budget</span></div>
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <strong class="text-dark"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></strong>
+                    <?php if ($is_non_budget && !empty($rl['nb_category_name'])): ?>
+                        <div class="small text-muted"><?= htmlspecialchars($rl['nb_category_name']) ?></div>
+                    <?php endif; ?>
+                </td>
+                <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
+                <td class="text-right font-weight-bold <?= $is_bkm ? 'text-info' : 'text-success' ?>">
+                    <?= $is_bkm ? '+' : '' ?>Rp <?= number_format($nom_disp, 0, ',', '.') ?>
+                </td>
+                <td>
+                    <div style="font-weight:600; color:#1e293b;"><?= htmlspecialchars($rl['dibayar_kepada'] ?: '—') ?></div>
+                </td>
+                <td>
+                    <?php if (!empty($rl['keperluan'])): ?>
+                        <div style="color:#334155; font-size:12px; font-weight:500;"><?= htmlspecialchars($rl['keperluan']) ?></div>
+                    <?php endif; ?>
+                    <?php if (!empty($rl['catatan']) && $rl['catatan'] !== $rl['keperluan']): ?>
+                        <small class="text-muted d-block"><?= htmlspecialchars($rl['catatan']) ?></small>
+                    <?php endif; ?>
+                    <?php if ($rl['catatan_approval']): ?>
+                    <div class="text-danger small mt-1 font-italic">
+                        <i class="fas fa-comment mr-1"></i> <?= htmlspecialchars($rl['catatan_approval']) ?>
+                    </div>
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <?php if (!empty($rl['bukti_files'])): ?>
+                        <?php foreach (explode(',', $rl['bukti_files']) as $bf):
+                            $bf  = trim($bf); if (!$bf) continue;
+                            $ext = strtolower(pathinfo($bf, PATHINFO_EXTENSION));
+                            $url = '../uploads/realisasi/' . htmlspecialchars($bf);
+                        ?>
+                            <?php if (in_array($ext, ['jpg','jpeg','png'])): ?>
+                            <img src="<?= $url ?>" class="bk-img" onclick="previewImg('<?= $url ?>','<?= htmlspecialchars($bf) ?>')" title="<?= htmlspecialchars($bf) ?>">
+                            <?php else: ?>
+                            <a href="<?= $url ?>" target="_blank" class="bk-pdf"><i class="fas fa-file-pdf"></i> PDF</a>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <span class="text-muted small">—</span>
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <?php if ($del_st === 'Requested'): ?>
+                        <div class="mb-1"><span class="badge badge-warning px-2 py-1"><i class="fas fa-exclamation-triangle mr-1"></i> Mohon Hapus</span></div>
+                        <div class="small text-danger font-italic mb-1" style="font-size:11px;">Alasan: <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?></div>
+                        <div class="d-flex align-items-center" style="gap:5px;">
+                            <form action="action.php" method="POST" style="display:inline;" data-confirm="Setujui pembatalan/hapus transaksi ini? Saldo anggaran akan dikembalikan.">
+                                <input type="hidden" name="id_real_detail" value="<?= $rd_id ?>">
+                                <input type="hidden" name="action" value="ApproveDelete">
+                                <button type="submit" class="btn btn-sm btn-danger py-0 px-2 font-weight-bold" title="Setujui Hapus"><i class="fas fa-check"></i> Hapus</button>
+                            </form>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Tolak Hapus" onclick="promptRejectDelete(<?= $rd_id ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')"><i class="fas fa-times"></i> Tolak</button>
+                        </div>
+                    <?php elseif ($del_st === 'Approved'): ?>
+                        <span class="badge badge-secondary px-2 py-1"><i class="fas fa-ban mr-1"></i> Dibatalkan</span>
+                    <?php elseif ($st === 'Menunggu Approval'): ?>
+                        <div class="d-flex align-items-center" style="gap:5px;">
+                            <form action="action.php" method="POST" style="display:inline;" data-confirm="Setujui transaksi <?= $jenis ?> ini?">
+                                <input type="hidden" name="id_real_detail" value="<?= $rd_id ?>">
+                                <input type="hidden" name="action" value="Disetujui">
+                                <input type="hidden" name="redirect_to" value="dashboard.php">
+                                <button type="submit" class="btn-act-ok" title="Setujui Transaksi Ini"><i class="fas fa-check"></i></button>
+                            </form>
+                            <button type="button" class="btn-act-ng" title="Tolak Transaksi Ini" onclick="promptReject(<?= $rd_id ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')"><i class="fas fa-times"></i></button>
+                        </div>
+                    <?php elseif ($st === 'Disetujui'): ?>
+                        <span class="badge badge-success px-2 py-1"><i class="fas fa-check-circle mr-1"></i> Disetujui</span>
+                        <?php if ($rl['approved_at']): ?><div class="text-muted" style="font-size:10px;"><?= date('d/m/Y H:i', strtotime($rl['approved_at'])) ?></div><?php endif; ?>
+                    <?php elseif ($st === 'Ditolak'): ?>
+                        <span class="badge badge-danger px-2 py-1"><i class="fas fa-times-circle mr-1"></i> Ditolak</span>
+                    <?php else: ?>
+                        <span class="badge badge-secondary px-2 py-1"><?= $st ?></span>
+                    <?php endif; ?>
+                    <div class="mt-1">
+                        <a href="../z_realisasi_ppx/cetak_bkk.php?id=<?= $rd_id ?>&from=approval_asmen" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:10px;" title="Cetak Voucher">
+                            <i class="fas fa-print mr-1"></i>Cetak
+                        </a>
+                    </div>
+                </td>
+            </tr>
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+    <?php
+}
 
 /* ───────── 4. Statistik ringkasan ────────────────────────────────────────── */
 $cnt_all      = count($budgets);
@@ -463,7 +603,7 @@ $cnt_no_real  = count(array_filter($budgets, fn($r) => (int)$r['total_entries'] 
                                 $it_reals = $reals_map[$it_id] ?? [];
                                 $it_net_real = 0;
                                 foreach ($it_reals as $r_it) {
-                                    if ($r_it['status'] === 'Disetujui') {
+                                    if ($r_it['status'] === 'Disetujui' && ($r_it['delete_status'] ?? 'None') !== 'Approved') {
                                         if (($r_it['jenis_transaksi'] ?? 'BKK') === 'BKM') {
                                             $it_net_real -= (float)($r_it['uang_kembali'] ?: $r_it['nominal_realisasi']);
                                         } else {
@@ -501,148 +641,39 @@ $cnt_no_real  = count(array_filter($budgets, fn($r) => (int)$r['total_entries'] 
                                         <div class="text-muted small py-1 font-italic" style="font-size:11.5px;">
                                             <i class="fas fa-info-circle mr-1"></i> Pengaju belum menginputkan realisasi untuk item ini.
                                         </div>
-                                    <?php else: ?>
-                                        <table class="sub-table">
-                                            <thead>
-                                                <tr>
-                                                    <th width="8%">Jenis</th>
-                                                    <th width="14%">No. Transaksi</th>
-                                                    <th width="10%">Tanggal</th>
-                                                    <th width="14%" class="text-right">Nominal</th>
-                                                    <th width="18%">Penerima / Vendor</th>
-                                                    <th width="18%">Keperluan & Catatan</th>
-                                                    <th width="8%">Bukti</th>
-                                                    <th width="10%">Status / Aksi</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <?php foreach ($it_reals as $rl): 
-                                                    $rd_id = (int)$rl['id_real_detail'];
-                                                    $st    = $rl['status'];
-                                                    $jenis = $rl['jenis_transaksi'] ?? 'BKK';
-                                                    $is_bkm = ($jenis === 'BKM');
-                                                    $nom_disp = $is_bkm ? (float)($rl['uang_kembali'] ?: $rl['nominal_realisasi']) : (float)$rl['nominal_realisasi'];
-                                                ?>
-                                                <tr>
-                                                    <td>
-                                                        <?php if ($is_bkm): ?>
-                                                            <span class="badge badge-success px-2 py-1" style="font-size:11px; font-weight:700;">
-                                                                <i class="fas fa-arrow-down mr-1"></i> BKM
-                                                            </span>
-                                                        <?php else: ?>
-                                                            <span class="badge badge-primary px-2 py-1" style="font-size:11px; font-weight:700; background:#1e3a8a;">
-                                                                <i class="fas fa-arrow-up mr-1"></i> BKK
-                                                            </span>
-                                                        <?php endif; ?>
-                                                    </td>
-                                                    <td><strong class="text-dark"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></strong></td>
-                                                    <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
-                                                    <td class="text-right font-weight-bold <?= $is_bkm ? 'text-info' : 'text-success' ?>">
-                                                        <?= $is_bkm ? '+' : '' ?>Rp <?= number_format($nom_disp, 0, ',', '.') ?>
-                                                    </td>
-                                                    <td>
-                                                        <div style="font-weight:600; color:#1e293b;"><?= htmlspecialchars($rl['dibayar_kepada'] ?: '—') ?></div>
-                                                    </td>
-                                                    <td>
-                                                        <?php if (!empty($rl['keperluan'])): ?>
-                                                            <div style="color:#334155; font-size:12px; font-weight:500;"><?= htmlspecialchars($rl['keperluan']) ?></div>
-                                                        <?php endif; ?>
-                                                        <?php if (!empty($rl['catatan']) && $rl['catatan'] !== $rl['keperluan']): ?>
-                                                            <small class="text-muted d-block"><?= htmlspecialchars($rl['catatan']) ?></small>
-                                                        <?php endif; ?>
-                                                        <?php if ($rl['catatan_approval']): ?>
-                                                        <div class="text-danger small mt-1 font-italic">
-                                                            <i class="fas fa-comment mr-1"></i> <?= htmlspecialchars($rl['catatan_approval']) ?>
-                                                        </div>
-                                                        <?php endif; ?>
-                                                    </td>
-                                                    <td>
-                                                        <?php if (!empty($rl['bukti_files'])): ?>
-                                                            <?php foreach (explode(',', $rl['bukti_files']) as $bf): 
-                                                                $bf  = trim($bf); if (!$bf) continue;
-                                                                $ext = strtolower(pathinfo($bf, PATHINFO_EXTENSION));
-                                                                $url = '../uploads/realisasi/' . htmlspecialchars($bf);
-                                                            ?>
-                                                                <?php if (in_array($ext, ['jpg','jpeg','png'])): ?>
-                                                                <img src="<?= $url ?>" class="bk-img"
-                                                                     onclick="previewImg('<?= $url ?>','<?= htmlspecialchars($bf) ?>')"
-                                                                     title="<?= htmlspecialchars($bf) ?>">
-                                                                <?php else: ?>
-                                                                <a href="<?= $url ?>" target="_blank" class="bk-pdf">
-                                                                    <i class="fas fa-file-pdf"></i> PDF
-                                                                </a>
-                                                                <?php endif; ?>
-                                                            <?php endforeach; ?>
-                                                        <?php else: ?>
-                                                            <span class="text-muted small">—</span>
-                                                        <?php endif; ?>
-                                                    </td>
-                                                    <td>
-                                                        <?php 
-                                                        $del_st = $rl['delete_status'] ?? 'None';
-                                                        if ($del_st === 'Requested'): ?>
-                                                            <div class="mb-1">
-                                                                <span class="badge badge-warning px-2 py-1"><i class="fas fa-exclamation-triangle mr-1"></i> Mohon Hapus</span>
-                                                            </div>
-                                                            <div class="small text-danger font-italic mb-1" style="font-size:11px;">
-                                                                Alasan: <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?>
-                                                            </div>
-                                                            <div class="d-flex align-items-center" style="gap:5px;">
-                                                                <form action="action.php" method="POST" style="display:inline;" data-confirm="Setujui pembatalan/hapus transaksi ini? Saldo anggaran akan dikembalikan.">
-                                                                    <input type="hidden" name="id_real_detail" value="<?= $rd_id ?>">
-                                                                    <input type="hidden" name="action" value="ApproveDelete">
-                                                                    <button type="submit" class="btn btn-sm btn-danger py-0 px-2 font-weight-bold" title="Setujui Hapus">
-                                                                        <i class="fas fa-check"></i> Hapus
-                                                                    </button>
-                                                                </form>
-                                                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Tolak Hapus"
-                                                                        onclick="promptRejectDelete(<?= $rd_id ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
-                                                                    <i class="fas fa-times"></i> Tolak
-                                                                </button>
-                                                            </div>
-                                                        <?php elseif ($del_st === 'Approved'): ?>
-                                                            <span class="badge badge-secondary px-2 py-1"><i class="fas fa-ban mr-1"></i> Dibatalkan</span>
-                                                        <?php elseif ($st === 'Menunggu Approval'): ?>
-                                                            <div class="d-flex align-items-center" style="gap:5px;">
-                                                                <!-- Form Setujui -->
-                                                                <form action="action.php" method="POST" style="display:inline;" data-confirm="Setujui transaksi <?= $jenis ?> ini?">
-                                                                    <input type="hidden" name="id_real_detail" value="<?= $rd_id ?>">
-                                                                    <input type="hidden" name="action" value="Disetujui">
-                                                                    <input type="hidden" name="redirect_to" value="dashboard.php">
-                                                                    <button type="submit" class="btn-act-ok" title="Setujui Transaksi Ini">
-                                                                        <i class="fas fa-check"></i>
-                                                                    </button>
-                                                                </form>
-                                                                <!-- Tombol Tolak (Modal prompt) -->
-                                                                <button type="button" class="btn-act-ng" title="Tolak Transaksi Ini"
-                                                                        onclick="promptReject(<?= $rd_id ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
-                                                                    <i class="fas fa-times"></i>
-                                                                </button>
-                                                            </div>
-                                                        <?php elseif ($st === 'Disetujui'): ?>
-                                                            <span class="badge badge-success px-2 py-1"><i class="fas fa-check-circle mr-1"></i> Disetujui</span>
-                                                            <?php if ($rl['approved_at']): ?>
-                                                            <div class="text-muted" style="font-size:10px;"><?= date('d/m/Y H:i', strtotime($rl['approved_at'])) ?></div>
-                                                            <?php endif; ?>
-                                                        <?php elseif ($st === 'Ditolak'): ?>
-                                                            <span class="badge badge-danger px-2 py-1"><i class="fas fa-times-circle mr-1"></i> Ditolak</span>
-                                                        <?php else: ?>
-                                                            <span class="badge badge-secondary px-2 py-1"><?= $st ?></span>
-                                                        <?php endif; ?>
-                                                        <div class="mt-1">
-                                                            <a href="../z_realisasi_ppx/cetak_bkk.php?id=<?= $rd_id ?>" target="_blank" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:10px;" title="Cetak Voucher">
-                                                                <i class="fas fa-print mr-1"></i>Cetak
-                                                            </a>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                                <?php endforeach; ?>
-                                            </tbody>
-                                        </table>
-                                    <?php endif; ?>
+                                    <?php else:
+                                        render_asmen_realisasi_subtable($it_reals, false);
+                                    endif; ?>
                                 </div>
                             </div>
                             <?php endforeach; ?>
+                        <?php endif; ?>
+
+                        <?php
+                        $nb_reals_for_budget = $reals_non_budget[$mid] ?? [];
+                        if (!empty($nb_reals_for_budget)):
+                            $nb_net_app = 0.0;
+                            foreach ($nb_reals_for_budget as $nbr) {
+                                if ($nbr['status'] === 'Disetujui' && ($nbr['delete_status'] ?? 'None') !== 'Approved') {
+                                    $nb_net_app += (float)$nbr['nominal_realisasi'];
+                                }
+                            }
+                        ?>
+                        <div class="item-box border-warning" style="border-left:4px solid #f59e0b !important;">
+                            <div class="item-box-head" style="background:#fffbeb;">
+                                <div>
+                                    <span class="badge badge-warning text-dark mr-1">Non-Budget</span>
+                                    <strong style="font-size:13px;">Pengeluaran Di Luar Anggaran yang Direncanakan</strong>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-muted small">Disetujui:</span>
+                                    <strong class="text-warning ml-1" style="font-size:13px;">Rp <?= number_format($nb_net_app, 0, ',', '.') ?></strong>
+                                </div>
+                            </div>
+                            <div class="p-2 px-3">
+                                <?php render_asmen_realisasi_subtable($nb_reals_for_budget, true); ?>
+                            </div>
+                        </div>
                         <?php endif; ?>
 
                     </div><!-- /row-expand -->

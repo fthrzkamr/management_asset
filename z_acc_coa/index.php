@@ -60,7 +60,7 @@ if ($parents_q) {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Master COA (Chart of Accounts) – Accounting PT DFM</title>
+    <title>Master COA (Chart of Accounts) â€“ Accounting PT DFM</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
     <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
     <?php
@@ -104,7 +104,7 @@ if ($parents_q) {
                             <i class="fas fa-sitemap text-primary mr-2"></i> Master Bagan Akun (Chart of Accounts - COA)
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item active">Akuntansi</li>
                             <li class="breadcrumb-item active">Master COA</li>
                         </ul>

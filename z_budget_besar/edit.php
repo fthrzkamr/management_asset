@@ -310,8 +310,8 @@ $(document).ready(function() {
                     ${satuanOptions}
                 </select>
             </td>
-            <td><input type="number" name="items[${idx}][jumlah_hari]" class="form-control form-control-sm" placeholder="0" min="0" value="${jmlHari}"></td>
-            <td><input type="number" name="items[${idx}][jumlah_minggu]" class="form-control form-control-sm" placeholder="0" min="0" value="${jmlMinggu}"></td>
+            <td><input type="number" name="items[${idx}][jumlah_hari]" class="form-control form-control-sm item-hari" placeholder="0" min="0" value="${jmlHari}"></td>
+            <td><input type="number" name="items[${idx}][jumlah_minggu]" class="form-control form-control-sm item-minggu" placeholder="0" min="0" value="${jmlMinggu}"></td>
             <td><input type="text" name="items[${idx}][harga]" class="form-control form-control-sm item-price" placeholder="0" value="${harga}"></td>
             <td class="item-total">Rp 0</td>
             <td><button type="button" class="btn btn-sm btn-danger remove-item-btn">&times;</button></td>
@@ -329,12 +329,21 @@ $(document).ready(function() {
         if (val) $(`.items-body[data-category-id="${catId}"] .item-category-ref`).val(val);
     }
 
-    function calcItemTotal($row) {
+    function rowTotal($row) {
         const qty = parseInt($row.find('.item-qty').val()) || 0;
         const price = parseRupiah($row.find('.item-price').val()) || 0;
-        const total = qty * price;
+        // Jumlah Hari / Jumlah Minggu: kosong dianggap pengali 1 (tidak mengosongkan total)
+        const hariVal = $row.find('.item-hari').val();
+        const mingguVal = $row.find('.item-minggu').val();
+        const hari = hariVal === '' || hariVal === undefined ? 1 : (parseInt(hariVal) || 0);
+        const minggu = mingguVal === '' || mingguVal === undefined ? 1 : (parseInt(mingguVal) || 0);
+        return qty * hari * minggu * price;
+    }
+
+    function calcItemTotal($row) {
+        const total = rowTotal($row);
         $row.find('.item-total').text('Rp ' + total.toLocaleString('id-ID'));
-        
+
         // Timeout ensures DOM update before summing
         setTimeout(() => updateSubtotal($row.data('category-id')), 10);
     }
@@ -342,7 +351,7 @@ $(document).ready(function() {
     function updateSubtotal(catId) {
         let sub = 0;
         $(`.items-body[data-category-id="${catId}"] tr`).each(function() {
-            sub += (parseInt($(this).find('.item-qty').val())||0) * (parseRupiah($(this).find('.item-price').val())||0);
+            sub += rowTotal($(this));
         });
         $(`.category-subtotal[data-category-id="${catId}"]`).text('Rp ' + sub.toLocaleString('id-ID'));
         updateTotal();
@@ -351,7 +360,7 @@ $(document).ready(function() {
     function updateTotal() {
         let total = 0;
         $('.items-body tr').each(function() {
-            total += (parseInt($(this).find('.item-qty').val())||0) * (parseRupiah($(this).find('.item-price').val())||0);
+            total += rowTotal($(this));
         });
         $('#totalAllocation').text('Rp ' + total.toLocaleString('id-ID'));
         $('#total_allocation').val(total);
@@ -371,6 +380,9 @@ $(document).ready(function() {
             calcItemTotal($(this).closest('tr'));
         });
         $('.item-qty').off('change input').on('change input', function() {
+            calcItemTotal($(this).closest('tr'));
+        });
+        $('.item-hari, .item-minggu').off('change input').on('change input', function() {
             calcItemTotal($(this).closest('tr'));
         });
         $('.remove-item-btn').off('click').on('click', function() {
@@ -410,7 +422,7 @@ $(document).ready(function() {
 
         let total = 0;
         $('.items-body tr').each(function() {
-            total += (parseInt($(this).find('.item-qty').val())||0) * (parseRupiah($(this).find('.item-price').val())||0);
+            total += rowTotal($(this));
         });
         if (total <= 0) { e.preventDefault(); showAlert('Total alokasi harus lebih dari 0!', 'warning'); }
     });

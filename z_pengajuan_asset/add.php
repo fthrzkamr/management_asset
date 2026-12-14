@@ -92,7 +92,7 @@ $jabatan_user = $userData['jabatan'] ?? '-';
                             <h3 class="page-title h4 h3-md">Tambah Pengajuan Asset Baru</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item">
                                     <a href="dashboard.php">Pengajuan Asset</a>
@@ -409,19 +409,19 @@ $jabatan_user = $userData['jabatan'] ?? '-';
             switch (value) {
                 case 'Rendah':
                     badgeClass = 'priority-rendah';
-                    text = '🟢 RENDAH - Bisa ditunda';
+                    text = 'ðŸŸ¢ RENDAH - Bisa ditunda';
                     break;
                 case 'Sedang':
                     badgeClass = 'priority-sedang';
-                    text = '🟡 SEDANG - Diperlukan dalam 1-3 bulan';
+                    text = 'ðŸŸ¡ SEDANG - Diperlukan dalam 1-3 bulan';
                     break;
                 case 'Tinggi':
                     badgeClass = 'priority-tinggi';
-                    text = '🟠 TINGGI - Diperlukan segera';
+                    text = 'ðŸŸ  TINGGI - Diperlukan segera';
                     break;
                 case 'Urgent':
                     badgeClass = 'priority-urgent';
-                    text = '🔴 URGENT - Sangat mendesak';
+                    text = 'ðŸ”´ URGENT - Sangat mendesak';
                     break;
                 default:
                     badge.innerHTML = '';

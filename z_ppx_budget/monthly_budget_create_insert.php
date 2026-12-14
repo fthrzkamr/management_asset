@@ -217,9 +217,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // Insert header budget dengan status dinamis sesuai routing
-        // "Kas Besar..." masuk ke jalur approval khusus budget_type='besar' (dulu lewat menu
-        // Anggaran Besar BCA terpisah / z_budget_besar - sekarang disatukan lewat tipe kas ini saja)
-        $budget_type = (stripos($tipe_anggaran, 'Kas Besar') === 0) ? 'besar' : 'biasa';
+        // Hanya "Kas Besar BCA" yang masuk ke jalur/tab Anggaran Besar (budget_type='besar').
+        // Tipe lain termasuk "Kas Besar Jakarta" masuk ke Anggaran Biasa (budget_type='biasa').
+        $budget_type = (strcasecmp(trim($tipe_anggaran), 'Kas Besar BCA') === 0) ? 'besar' : 'biasa';
 
         // Build INSERT: if master_id is null, insert NULL explicitly to avoid inserting empty string or 0
         if (is_null($master_id)) {

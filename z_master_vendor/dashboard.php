@@ -130,7 +130,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                         <div class="col-sm-12">
                             <h3 class="page-title">Master Vendor</h3>
                             <ul class="breadcrumb">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item">Data Master</li>
                                 <li class="breadcrumb-item active">Master Vendor</li>
                             </ul>

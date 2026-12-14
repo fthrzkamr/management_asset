@@ -8,7 +8,7 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('master_budget', 'read');
+$auth->requirePermission('acc_jurnal', 'read');
 
 init_acc_fase3_db($conn);
 
@@ -27,7 +27,7 @@ while ($c = mysqli_fetch_assoc($coa_q)) $all_coa[] = $c;
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Input Jurnal Umum Manual – Accounting PT DFM</title>
+    <title>Input Jurnal Umum Manual â€“ Accounting PT DFM</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
     <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
     <?php
@@ -57,7 +57,7 @@ while ($c = mysqli_fetch_assoc($coa_q)) $all_coa[] = $c;
                             <i class="fas fa-edit text-primary mr-2"></i> Input Entri Jurnal Umum Manual (Double-Entry)
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item"><a href="index.php">Jurnal Umum</a></li>
                             <li class="breadcrumb-item active">Buat Jurnal Manual</li>
                         </ul>

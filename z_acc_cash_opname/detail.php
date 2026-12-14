@@ -3,16 +3,21 @@ require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
 require_once __DIR__ . '/../dist/config/acc_helper.php';
 require_once __DIR__ . '/../dist/config/ppx_helper.php';
+require_once __DIR__ . '/scope_helper.php';
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('realisasi_ppx', 'read');
+$auth->requirePermission('acc_cash_opname', 'read');
 
 init_acc_fase3_db($conn);
 init_ppx_fase2_db($conn);
+
+$user_id    = (int)$_SESSION['id_user'];
+$has_global = cash_opname_has_global_access($auth);
+$user_cab   = cash_opname_get_user_cabang_ppx($conn, $user_id);
 
 $id_opname = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id_opname <= 0) {
@@ -23,11 +28,14 @@ if ($id_opname <= 0) {
 $q = mysqli_query($conn, "
     SELECT co.*, pmc.nama_cabang, pmc.kode_cabang,
            kc.kode_akun AS kode_kas, kc.nama_akun AS nama_kas,
+           mu.no_upload AS mutasi_no_upload, mu.periode_awal AS mutasi_awal, mu.periode_akhir AS mutasi_akhir,
+           mu.nama_bank AS mutasi_bank, mu.nomor_rekening AS mutasi_rek,
            u1.nama_user AS pembuat, u2.nama_user AS approver,
            jh.no_jurnal
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
     LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
+    LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     LEFT JOIN acc_jurnal_header jh ON co.id_jurnal_penyesuaian = jh.id_jurnal
@@ -41,6 +49,16 @@ if (!$q || mysqli_num_rows($q) === 0) {
     exit();
 }
 $opname = mysqli_fetch_assoc($q);
+
+if (!$has_global) {
+    $allowed = ((int)$opname['created_by'] === $user_id)
+        || ($user_cab !== null && (int)$opname['id_cabang_ppx'] === (int)$user_cab['id_cabang_ppx']);
+    if (!$allowed) {
+        $_SESSION['error'] = 'Anda tidak memiliki akses untuk melihat Cash Opname cabang lain.';
+        header("Location: index.php");
+        exit();
+    }
+}
 $pecahan = json_decode($opname['rincian_pecahan_json'] ?? '[]', true) ?: [];
 $sel = (float)$opname['selisih'];
 ?>
@@ -49,12 +67,9 @@ $sel = (float)$opname['selisih'];
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Detail Cash Opname – <?= htmlspecialchars($opname['no_opname']) ?></title>
+    <title>Detail Cash Opname â€“ <?= htmlspecialchars($opname['no_opname']) ?></title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
-    <?php
-    $layout_dir = realpath(__DIR__ . '/../layouts');
-    if ($layout_dir && file_exists($layout_dir . '/header_css.php')) include $layout_dir . '/header_css.php';
-    ?>
+    <?php $layout_dir = realpath(__DIR__ . '/../layouts'); ?>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
         .badge-klop { background-color: #dcfce7; color: #15803d; font-weight: 700; font-size: 13px; padding: 6px 12px; border-radius: 6px; }
@@ -76,7 +91,7 @@ $sel = (float)$opname['selisih'];
                             <i class="fas fa-file-invoice-dollar text-primary mr-2"></i> Berita Acara Cash Opname: <?= htmlspecialchars($opname['no_opname']) ?>
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item"><a href="index.php">Cash Opname</a></li>
                             <li class="breadcrumb-item active"><?= htmlspecialchars($opname['no_opname']) ?></li>
                         </ul>
@@ -130,6 +145,31 @@ $sel = (float)$opname['selisih'];
                                     <strong class="text-dark"><?= htmlspecialchars($opname['periode_minggu']) ?></strong>
                                 </div>
                             </div>
+
+                            <?php if (!empty($opname['nama_kas']) || !empty($opname['mutasi_no_upload'])): ?>
+                            <div class="row mb-3">
+                                <?php if (!empty($opname['nama_kas'])): ?>
+                                <div class="col-md-6">
+                                    <small class="text-muted font-weight-bold d-block">Akun Kas / Bank (COA)</small>
+                                    <strong class="text-primary">[<?= htmlspecialchars($opname['kode_kas']) ?>] <?= htmlspecialchars($opname['nama_kas']) ?></strong>
+                                </div>
+                                <?php endif; ?>
+                                <?php if (!empty($opname['mutasi_no_upload'])): ?>
+                                <div class="col-md-6">
+                                    <small class="text-muted font-weight-bold d-block">Referensi Upload Mutasi</small>
+                                    <div class="d-flex flex-wrap align-items-center" style="gap:8px;">
+                                        <strong class="text-success font-monospace"><?= htmlspecialchars($opname['mutasi_no_upload']) ?></strong>
+                                        <?php if (!empty($opname['id_mutasi_upload'])): ?>
+                                        <button type="button" class="btn btn-xs btn-outline-primary font-weight-bold py-0 px-2" style="font-size:12px;" onclick="openMutasiDetailModal(<?= (int)$opname['id_mutasi_upload'] ?>, '<?= htmlspecialchars($opname['tanggal_opname']) ?>')">
+                                            <i class="fas fa-list-alt mr-1"></i> Lihat Rincian Mutasi
+                                        </button>
+                                        <?php endif; ?>
+                                    </div>
+                                    <small class="text-muted d-block"><?= htmlspecialchars($opname['mutasi_bank'] ?: '') ?> <?= htmlspecialchars($opname['mutasi_rek'] ?: '') ?> (<?= date('d/m/Y', strtotime($opname['mutasi_awal'])) ?> - <?= date('d/m/Y', strtotime($opname['mutasi_akhir'])) ?>)</small>
+                                </div>
+                                <?php endif; ?>
+                            </div>
+                            <?php endif; ?>
 
                             <!-- Perbandingan Card -->
                             <div class="p-3 rounded mb-4" style="background: #f8fafc; border: 1px solid #e2e8f0;">
@@ -226,11 +266,11 @@ $sel = (float)$opname['selisih'];
                             </div>
                             <div class="mb-3">
                                 <small class="text-muted font-weight-bold d-block">Saksi Pemeriksaan</small>
-                                <strong class="text-dark"><i class="fas fa-user-friends mr-1 text-secondary"></i> <?= htmlspecialchars($opname['saksi_opname'] ?: '–') ?></strong>
+                                <strong class="text-dark"><i class="fas fa-user-friends mr-1 text-secondary"></i> <?= htmlspecialchars($opname['saksi_opname'] ?: 'â€“') ?></strong>
                             </div>
                             <div class="mb-3">
                                 <small class="text-muted font-weight-bold d-block">Disetujui Oleh</small>
-                                <strong class="text-dark"><i class="fas fa-check mr-1 text-success"></i> <?= htmlspecialchars($opname['approver'] ?: '–') ?></strong>
+                                <strong class="text-dark"><i class="fas fa-check mr-1 text-success"></i> <?= htmlspecialchars($opname['approver'] ?: 'â€“') ?></strong>
                                 <?php if (!empty($opname['approved_at'])): ?>
                                     <small class="text-muted d-block"><?= date('d/m/Y H:i', strtotime($opname['approved_at'])) ?></small>
                                 <?php endif; ?>
@@ -256,13 +296,13 @@ $sel = (float)$opname['selisih'];
                                 </div>
                             <?php endif; ?>
                         </div>
-                        <?php if ($opname['status'] === 'Draft'): ?>
+                        <?php if ($opname['status'] === 'Draft' && $auth->hasPermission('acc_cash_opname', 'approve')): ?>
                         <div class="card-footer bg-light p-3">
                             <form action="action.php" method="POST">
                                 <input type="hidden" name="action" value="approve_opname">
                                 <input type="hidden" name="id_opname" value="<?= $opname['id_opname'] ?>">
                                 <button type="submit" class="btn btn-success btn-block font-weight-bold">
-                                    <i class="fas fa-check-circle mr-1"></i> Setujui & Sahkan Cash Opname
+                                    <i class="fas fa-check-circle mr-1"></i> Setujui &amp; Sahkan Cash Opname
                                 </button>
                             </form>
                         </div>
@@ -276,8 +316,8 @@ $sel = (float)$opname['selisih'];
 </div>
 
 <?php
-if ($layout_dir && file_exists($layout_dir . '/footer.php'))    include $layout_dir . '/footer.php';
-if ($layout_dir && file_exists($layout_dir . '/footer_js.php')) include $layout_dir . '/footer_js.php';
+include __DIR__ . '/mutasi_detail_modal_partial.php';
+if ($layout_dir && file_exists($layout_dir . '/footer.php')) include $layout_dir . '/footer.php';
 ?>
 </body>
 </html>

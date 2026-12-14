@@ -137,13 +137,9 @@ $result = mysqli_query($conn, $query);
         </div>
     </div>
     
-    <script src="../../assets/js/jquery-3.6.0.min.js"></script>
-    <script src="../../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/plugins/slimscroll/jquery.slimscroll.min.js"></script>
     <!-- Ganti JS datatables standar dengan kombinasi library bootstrap 4 -->
     <script src="https://cdn.datatables.net/1.10.24/js/jquery.dataTables.min.js"></script>
     <script src="https://cdn.datatables.net/1.10.24/js/dataTables.bootstrap4.min.js"></script>
-    <script src="../../assets/js/script.js"></script>
 
     <script>
     $(document).ready(function() {

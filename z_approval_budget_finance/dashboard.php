@@ -51,10 +51,10 @@ $query = "SELECT
     u.nama_user as creator_name, u.departemen as creator_departemen, u.divisi as creator_divisi,
     mc.nama_cabang as creator_cabang,
     COUNT(mbi.id_budget_item) as total_items,
-    SUM(mbi.used_amount) as total_used,
-    (SUM(mbi.used_amount) / mb.total_allocation * 100) as usage_percentage,
-    (SELECT COUNT(DISTINCT id_detail_budget) FROM ppx_realisasi_detail2 WHERE id_budget = mb.id_budget AND status = 'Disetujui') as items_realized,
-    (SELECT COUNT(*) FROM ppx_realisasi_detail2 WHERE id_budget = mb.id_budget AND status = 'Menunggu Approval') as pending_realisasi_items
+    COALESCE(mb.total_used, 0) as total_used,
+    (COALESCE(mb.total_used, 0) / NULLIF(CASE WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation ELSE mb.total_allocation END, 0) * 100) as usage_percentage,
+    (SELECT COUNT(DISTINCT id_detail_budget) FROM ppx_realisasi_detail2 WHERE id_budget = mb.id_budget AND status = 'Disetujui' AND (delete_status IS NULL OR delete_status != 'Approved')) as items_realized,
+    (SELECT COUNT(*) FROM ppx_realisasi_detail2 WHERE id_budget = mb.id_budget AND status = 'Menunggu Approval' AND (delete_status IS NULL OR delete_status != 'Approved')) as pending_realisasi_items
 FROM ppx_monthly_budget mb
 LEFT JOIN user_dfm u ON mb.created_by = u.id_user
 LEFT JOIN divisi creator_div_name ON u.divisi = creator_div_name.id_divisi
@@ -78,9 +78,9 @@ if (!$result) {
 $stats_query = "SELECT
     COUNT(CASE WHEN mb.status = 'Active' THEN 1 END) as active_count,
     COUNT(CASE WHEN mb.status = 'Finance (Realisasi)' THEN 1 END) as pending_realisasi_count,
-    SUM(mb.total_allocation) as total_budget,
+    SUM(CASE WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation ELSE mb.total_allocation END) as total_budget,
     SUM(mb.total_remaining) as total_remaining,
-    SUM(mb.total_allocation - mb.total_remaining) as total_used
+    SUM(COALESCE(mb.total_used, 0)) as total_used
 FROM ppx_monthly_budget mb
 LEFT JOIN user_dfm u ON mb.created_by = u.id_user
 LEFT JOIN divisi creator_div_name ON u.divisi = creator_div_name.id_divisi

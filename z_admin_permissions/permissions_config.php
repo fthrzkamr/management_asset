@@ -48,12 +48,6 @@ $PERMISSION_MODULES = [
         'group' => 'Aset & General Affairs',
         'actions' => ['create', 'read', 'update', 'delete', 'approve'],
     ],
-    'approval_peminjaman' => [
-        'label' => 'Approval Peminjaman Aset',
-        'icon'  => 'fas fa-hand-holding',
-        'group' => 'Aset & General Affairs',
-        'actions' => ['read', 'approve'],
-    ],
     'management_asset' => [
         'label' => 'Manajemen Aset (IT)',
         'icon'  => 'fas fa-desktop',

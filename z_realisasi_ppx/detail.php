@@ -1,17 +1,33 @@
 <?php
 require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
+require_once __DIR__ . '/../dist/config/ppx_helper.php';
+
+init_ppx_fase2_db($conn);
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('realisasi_ppx', 'read');
 
 $user_id   = (int)$_SESSION['id_user'];
 $is_admin  = $auth->isSuperAdmin();
 $id_budget = isset($_GET['id_budget']) ? (int)$_GET['id_budget'] : 0;
+
+// Finance (approval budget / approval realisasi) boleh MELIHAT detail realisasi anggaran siapapun
+// untuk keperluan monitoring, tapi tombol Input Transaksi tetap dikunci hanya untuk pemilik anggaran (lihat $isOwner di bawah)
+$canViewAnyBudget = $is_admin
+    || $auth->hasPermission('approval_budget_finance', 'approve')
+    || $auth->hasPermission('approval_realisasi_asmen', 'approve');
+
+// Boleh buka halaman ini kalau punya akses realisasi_ppx:read (pemilik anggaran) ATAU
+// termasuk Finance yang berhak memantau (lihat $canViewAnyBudget di atas)
+if (!$auth->hasPermission('realisasi_ppx', 'read') && !$canViewAnyBudget) {
+    $_SESSION['error'] = 'Anda tidak memiliki izin untuk mengakses fitur ini.';
+    header("Location: ../index.php");
+    exit();
+}
 
 if (!$id_budget) {
     header("Location: dashboard.php");
@@ -24,7 +40,7 @@ $bulan_names = [
 ];
 
 // ── Ambil data Monthly Budget ────────────────────────────────────────────
-$filter_owner = $is_admin ? "" : "AND mb.created_by = $user_id";
+$filter_owner = $canViewAnyBudget ? "" : "AND mb.created_by = $user_id";
 $mb_q = mysqli_query($conn, "
     SELECT mb.*, u.nama_user AS nama_pembuat, d.nama_divisi, mc.nama_cabang
     FROM ppx_monthly_budget mb
@@ -41,8 +57,12 @@ if (!$mb_q || mysqli_num_rows($mb_q) === 0) {
 }
 $budget = mysqli_fetch_assoc($mb_q);
 
-// Input transaksi/realisasi baru boleh dilakukan setelah budget sampai tahap "Finance (Realisasi)" (atau sudah "Active")
-$canInputRealisasi = in_array($budget['status'], ['Finance (Realisasi)', 'Active']);
+// Input transaksi/realisasi baru hanya boleh oleh PEMILIK anggaran (pembuatnya) atau admin,
+// setelah anggaran di-approve Asmen / Manager ('Finance (Realisasi)' atau 'Active').
+// Pengaju wajib input BKM kategori 'Anggaran Besar' terlebih dahulu sebelum dapat input realisasi BKK.
+$isOwner = $is_admin || ((int)$budget['created_by'] === $user_id);
+$isBudgetApproved = in_array($budget['status'], ['Active', 'Finance (Realisasi)'], true);
+$canInputKas = $isOwner && $isBudgetApproved;
 
 // ── Data grafik tren pengeluaran harian (tanggal 1 s/d akhir bulan anggaran) ──
 $chart_days_in_month = (int)date('t', strtotime($budget['period_year'] . '-' . $budget['period_month'] . '-01'));
@@ -50,9 +70,9 @@ $chart_daily = array_fill(1, $chart_days_in_month, 0.0);
 $q_daily = mysqli_query($conn, "
     SELECT DAY(tanggal_realisasi) AS tgl,
            SUM(CASE WHEN jenis_transaksi = 'BKK' THEN nominal_realisasi ELSE 0 END) -
-           SUM(CASE WHEN jenis_transaksi = 'BKM' THEN uang_kembali ELSE 0 END) AS net_amount
+           SUM(CASE WHEN jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN uang_kembali ELSE 0 END) AS net_amount
     FROM ppx_realisasi_detail2
-    WHERE id_budget = $id_budget AND status = 'Disetujui'
+    WHERE id_budget = $id_budget AND status = 'Disetujui' AND (delete_status IS NULL OR delete_status != 'Approved')
     GROUP BY DAY(tanggal_realisasi)
 ");
 if ($q_daily) {
@@ -94,30 +114,79 @@ if ($chk_col && mysqli_num_rows($chk_col) === 0) {
         ADD COLUMN keperluan VARCHAR(255) DEFAULT NULL AFTER dibayar_kepada");
 }
 
+// Daftar kategori biaya aktif untuk opsi BKK Di Luar Anggaran (Non-Budget)
+$nb_categories = [];
+$nb_cat_q = mysqli_query($conn, "SELECT id_category, category_code, category_name FROM ppx_budget_category WHERE is_active = 1 ORDER BY category_name ASC");
+if ($nb_cat_q) {
+    while ($nbc = mysqli_fetch_assoc($nb_cat_q)) {
+        $nb_categories[] = $nbc;
+    }
+}
+
+// Daftar Pengajuan PPX yang sudah disetujui untuk syarat wajib BKM Non Budget
+$approved_ppx_non_budget = get_approved_ppx_for_bkm_non_budget($conn, (int)$budget['created_by'], 0, $is_admin);
+
 // ── Ambil SEMUA riwayat realisasi untuk anggaran ini ────────────────────
 $real_by_detail = []; // [id_detail_budget => [ list of realizations ]]
+$bkm_kategori_reals = []; // BKM kategori pencairan / penerimaan (id_detail_budget = 0 / bkm_kategori terisi)
+$non_budget_bkk_reals = []; // BKK Di Luar Anggaran (id_detail_budget = 0)
+$bkm_anggaran_besar_total = 0.0;
+$bkm_any_total = 0.0;
 
 $all_real_q = mysqli_query($conn, "
-    SELECT rd.*, u.nama_user as approver_name, mbd.rincian as nama_item, bc.category_name
+    SELECT rd.*, u.nama_user as approver_name, mbd.rincian as nama_item,
+           COALESCE(bc.category_name, bc_nb.category_name) AS category_name,
+           bc_nb.category_name AS nb_category_name,
+           bc_nb.category_code AS nb_category_code
     FROM ppx_realisasi_detail2 rd
     LEFT JOIN user_dfm u ON rd.approved_by = u.id_user
     LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
     LEFT JOIN ppx_budget_category bc ON mbd.id_category = bc.id_category
+    LEFT JOIN ppx_budget_category bc_nb ON rd.id_category_non_budget = bc_nb.id_category
     WHERE rd.id_budget = $id_budget
     ORDER BY rd.tanggal_realisasi DESC, rd.id_real_detail DESC
 ");
 if ($all_real_q) {
     while ($rl = mysqli_fetch_assoc($all_real_q)) {
-        $real_by_detail[$rl['id_detail_budget']][] = $rl;
+        if (($rl['jenis_transaksi'] ?? 'BKK') === 'BKM' && !empty($rl['bkm_kategori'])) {
+            $bkm_kategori_reals[] = $rl;
+            if ($rl['status'] === 'Disetujui' && ($rl['delete_status'] ?? 'None') !== 'Approved') {
+                $amt_bkm_kat = (float)($rl['uang_kembali'] ?: $rl['nominal_realisasi']);
+                $bkm_any_total += $amt_bkm_kat;
+                if (in_array($rl['bkm_kategori'], ['Anggaran Kas Besar', 'Anggaran Besar'], true)) {
+                    $bkm_anggaran_besar_total += $amt_bkm_kat;
+                }
+            }
+        } elseif (($rl['jenis_transaksi'] ?? 'BKK') === 'BKK' && (int)$rl['id_detail_budget'] === 0) {
+            $non_budget_bkk_reals[] = $rl;
+        } else {
+            $real_by_detail[$rl['id_detail_budget']][] = $rl;
+        }
     }
 }
 
+$hasBkmAnggaranBesar = ($bkm_anggaran_besar_total > 0);
+$hasBkmKasMasuk      = ($bkm_any_total > 0);
+$canInputBkk         = $canInputKas && $hasBkmKasMasuk;
+$canInputRealisasi   = $canInputBkk;
+
 // Hitung total ringkasan anggaran
-$total_alokasi_budget  = (float)$budget['total_allocation'];
-$total_approved_budget = 0;
-$total_pending_budget  = 0;
-$total_kembali_budget  = 0;
-$items_realized_count  = 0;
+// Jika sudah ada alokasi dari Master Budget (penuh atau bertahap), gunakan dana cair (master_allocation)
+// sebagai acuan dana yang tersedia untuk direalisasikan saat ini.
+$total_alokasi_asli   = (float)$budget['total_allocation'];
+$total_pagu_pengajuan = isset($budget['approved_allocation']) && $budget['approved_allocation'] !== null
+    ? (float)$budget['approved_allocation']
+    : $total_alokasi_asli;
+$dana_cair_master     = (float)($budget['master_allocation'] ?? 0);
+$has_master_alloc     = !empty($budget['master_id']) && $dana_cair_master > 0;
+$is_bertahap          = $has_master_alloc && ((int)($budget['master_allocated'] ?? 0) === 0 || $dana_cair_master < ($total_pagu_pengajuan - 0.01));
+$sisa_menunggu_master = $is_bertahap ? max(0, $total_pagu_pengajuan - $dana_cair_master) : 0;
+$total_alokasi_budget = $has_master_alloc ? $dana_cair_master : $total_pagu_pengajuan;
+$total_approved_budget     = 0;
+$total_pending_budget      = 0;
+$total_pending_bkk_budget  = 0;
+$total_kembali_budget      = 0;
+$items_realized_count      = 0;
 
 foreach ($items as $it) {
     $item_reals = $real_by_detail[$it['id_detail']] ?? [];
@@ -135,6 +204,9 @@ foreach ($items as $it) {
             }
         } elseif ($r['status'] === 'Menunggu Approval' && ($r['delete_status'] ?? 'None') !== 'Approved') {
             $total_pending_budget += (float)$r['nominal_realisasi'];
+            if (($r['jenis_transaksi'] ?? 'BKK') === 'BKK') {
+                $total_pending_bkk_budget += (float)$r['nominal_realisasi'];
+            }
         }
     }
     $it_net_spent = max(0, $item_bkk - $item_bkm);
@@ -144,6 +216,164 @@ foreach ($items as $it) {
     if ((float)$it['total'] > 0 && $it_net_spent > (float)$it['total']) {
         $items_over_budget_count = ($items_over_budget_count ?? 0) + 1;
     }
+}
+
+// Ikut hitung BKK Di Luar Anggaran (Non-Budget) dalam ringkasan kas berjalan
+$non_budget_approved_total = 0.0;
+$non_budget_pending_total  = 0.0;
+foreach ($non_budget_bkk_reals as $nbr) {
+    if (($nbr['delete_status'] ?? 'None') === 'Approved') continue;
+    $nb_nom = (float)$nbr['nominal_realisasi'];
+    if ($nbr['status'] === 'Disetujui') {
+        $total_approved_budget     += $nb_nom;
+        $non_budget_approved_total += $nb_nom;
+    } elseif ($nbr['status'] === 'Menunggu Approval') {
+        $total_pending_budget     += $nb_nom;
+        $total_pending_bkk_budget += $nb_nom;
+        $non_budget_pending_total += $nb_nom;
+    }
+}
+
+function render_realisasi_tx_row(array $rl, int $r_no, int $id_budget, bool $isOwner, bool $show_nb_cat = false): void {
+    $st = $rl['status'];
+    $del_st = $rl['delete_status'] ?? 'None';
+    $st_badge = 'rb-wait';
+    $st_lbl = $st;
+    if ($del_st === 'Approved') {
+        $st_badge = 'rb-rej';
+        $st_lbl = '<i class="fas fa-ban mr-1"></i> Dibatalkan';
+    } elseif ($del_st === 'Requested') {
+        $st_badge = 'rb-wait';
+        $st_lbl = '<i class="fas fa-hourglass-half mr-1"></i> Pengajuan Hapus';
+    } elseif ($st === 'Disetujui') {
+        $st_badge = 'rb-ok';
+        $st_lbl = '<i class="fas fa-check-circle mr-1"></i> Disetujui';
+    } elseif ($st === 'Ditolak') {
+        $st_badge = 'rb-rej';
+        $st_lbl = '<i class="fas fa-times-circle mr-1"></i> Ditolak';
+    } elseif ($st === 'Draft') {
+        $st_badge = 'rb-draft';
+        $st_lbl = '<i class="fas fa-pencil mr-1"></i> Draft';
+    } else {
+        $st_lbl = '<i class="fas fa-clock mr-1"></i> Menunggu Asmen';
+    }
+    $can_edit = in_array($st, ['Draft', 'Ditolak']) && $del_st !== 'Approved';
+    $is_bkm   = ($rl['jenis_transaksi'] === 'BKM');
+    $nom_disp = $is_bkm ? (float)$rl['uang_kembali'] : (float)$rl['nominal_realisasi'];
+    $clean_catatan = trim((string)preg_replace('/\s*\[Nota susulan diunggah [^\]]+\]/', '', (string)($rl['catatan'] ?? '')));
+    $ns_list = !empty($rl['nota_susulan_files'])
+        ? array_values(array_unique(array_filter(array_map('trim', explode(',', $rl['nota_susulan_files'])))))
+        : [];
+    $bf_raw = !empty($rl['bukti_files'])
+        ? array_values(array_unique(array_filter(array_map('trim', explode(',', $rl['bukti_files'])))))
+        : [];
+    $bf_list = array_values(array_diff($bf_raw, $ns_list));
+    ?>
+    <tr style="<?= $del_st === 'Approved' ? 'opacity:0.6; background:#f8fafc;' : '' ?>">
+        <td><?= $r_no ?></td>
+        <td>
+            <span class="badge badge-<?= $is_bkm ? 'success' : ($show_nb_cat ? 'warning text-dark' : 'primary') ?> px-2 py-1 font-weight-bold" style="font-size:10.5px;">
+                <?= $rl['jenis_transaksi'] ?><?= $show_nb_cat ? ' NB' : '' ?>
+            </span>
+        </td>
+        <td>
+            <span class="font-weight-bold text-dark font-monospace" style="font-size:12px;"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></span>
+            <?php if ($show_nb_cat): ?>
+                <div class="mt-1"><span class="badge badge-light border text-dark"><?= htmlspecialchars($rl['nb_category_name'] ?: ($rl['category_name'] ?: 'Non-Budget')) ?></span></div>
+            <?php endif; ?>
+        </td>
+        <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
+        <td>
+            <strong><?= htmlspecialchars($rl['dibayar_kepada'] ?: ($rl['keperluan'] ?: '—')) ?></strong>
+            <?php if ($clean_catatan !== '' && $clean_catatan !== $rl['dibayar_kepada']): ?>
+            <div class="text-muted small"><?= htmlspecialchars($clean_catatan) ?></div>
+            <?php endif; ?>
+            <?php if ($rl['catatan_approval'] && strpos($rl['catatan_approval'], 'Disetujui Otomatis') !== 0): ?>
+            <div class="text-danger small mt-1 font-italic">
+                <i class="fas fa-comment mr-1"></i> Catatan Asmen: <?= htmlspecialchars($rl['catatan_approval']) ?>
+            </div>
+            <?php endif; ?>
+            <?php if ($del_st === 'Requested'): ?>
+            <div class="text-warning small mt-1">
+                <i class="fas fa-exclamation-triangle mr-1"></i> <strong>Alasan Hapus:</strong> <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?>
+            </div>
+            <?php endif; ?>
+        </td>
+        <td class="text-right font-weight-bold <?= $is_bkm ? 'text-info' : 'text-success' ?>" style="white-space:nowrap;">
+            <?php if ($del_st === 'Approved'): ?>
+                <del class="text-muted">Rp <?= number_format($nom_disp, 0, ',', '.') ?></del>
+            <?php else: ?>
+                <?= $is_bkm ? '+ ' : '' ?>Rp <?= number_format($nom_disp, 0, ',', '.') ?>
+            <?php endif; ?>
+        </td>
+        <td>
+            <?php if (!empty($bf_list) || !empty($ns_list)): ?>
+                <div class="bukti-stack">
+                    <?php foreach ($bf_list as $idx_bf => $bf):
+                        $ext = strtolower(pathinfo($bf, PATHINFO_EXTENSION));
+                        $ic = in_array($ext, ['jpg','jpeg','png']) ? 'fa-image' : 'fa-file-pdf';
+                        $ext_lbl = strtoupper($ext ?: 'FILE');
+                    ?>
+                    <a href="../uploads/realisasi/<?= htmlspecialchars($bf) ?>" target="_blank" class="bukti-link" title="<?= htmlspecialchars($bf) ?>">
+                        <i class="fas <?= $ic ?>"></i> Nota <?= $idx_bf + 1 ?> &middot; <?= htmlspecialchars($ext_lbl) ?>
+                    </a>
+                    <?php endforeach; ?>
+                    <?php foreach ($ns_list as $idx_ns => $nsf):
+                        $ext_ns = strtolower(pathinfo($nsf, PATHINFO_EXTENSION));
+                        $ext_ns_lbl = strtoupper($ext_ns ?: 'FILE');
+                    ?>
+                    <a href="../uploads/realisasi/<?= htmlspecialchars($nsf) ?>" target="_blank" class="bukti-link bukti-susulan" title="Nota Susulan: <?= htmlspecialchars($nsf) ?>">
+                        <i class="fas fa-paperclip"></i> Susulan <?= $idx_ns + 1 ?> &middot; <?= htmlspecialchars($ext_ns_lbl) ?>
+                    </a>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <span class="text-muted small">—</span>
+            <?php endif; ?>
+        </td>
+        <td>
+            <span class="real-badge <?= $st_badge ?>"><?= $st_lbl ?></span>
+            <?php if ($rl['approved_by'] && $st === 'Disetujui'): ?>
+            <div class="text-muted" style="font-size:10px;">Oleh: <?= htmlspecialchars($rl['approver_name'] ?? 'Asmen') ?></div>
+            <?php endif; ?>
+        </td>
+        <td class="text-center" style="white-space:nowrap;">
+            <div class="aksi-btns">
+                <a href="cetak_bkk.php?id=<?= $rl['id_real_detail'] ?>" class="btn btn-outline-secondary btn-sm aksi-btn" title="Cetak Bukti Transaksi">
+                    <i class="fas fa-print fa-xs"></i>
+                </a>
+                <?php if ($isOwner && $rl['jenis_transaksi'] === 'BKK' && $del_st !== 'Approved'): ?>
+                <button type="button" class="btn btn-outline-primary btn-sm aksi-btn" title="Unggah Nota Susulan"
+                        onclick="openNotaSusulan(<?= $rl['id_real_detail'] ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
+                    <i class="fas fa-paperclip fa-xs"></i>
+                </button>
+                <?php endif; ?>
+                <?php if ($isOwner && $can_edit): ?>
+                <button type="button" class="btn btn-outline-info btn-sm aksi-btn" title="Edit Transaksi"
+                        onclick="editKasTransaction(<?= htmlspecialchars(json_encode($rl)) ?>)">
+                    <i class="fas fa-edit fa-xs"></i>
+                </button>
+                <?php endif; ?>
+                <?php if ($isOwner && $st === 'Draft'): ?>
+                <form action="save_realisasi.php" method="POST" style="display:inline;" data-confirm="Hapus draft transaksi ini?" data-confirm-type="delete">
+                    <input type="hidden" name="id_budget" value="<?= $id_budget ?>">
+                    <input type="hidden" name="id_real_detail" value="<?= $rl['id_real_detail'] ?>">
+                    <input type="hidden" name="action" value="delete">
+                    <button type="submit" class="btn btn-outline-danger btn-sm aksi-btn" title="Hapus Draft">
+                        <i class="fas fa-trash fa-xs"></i>
+                    </button>
+                </form>
+                <?php endif; ?>
+                <?php if ($isOwner && $st === 'Disetujui' && $del_st === 'None'): ?>
+                <button type="button" class="btn btn-outline-danger btn-sm aksi-btn" title="Ajukan Hapus / Pembatalan Transaksi"
+                        onclick="openRequestDelete(<?= $rl['id_real_detail'] ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
+                    <i class="fas fa-trash-alt fa-xs"></i>
+                </button>
+                <?php endif; ?>
+            </div>
+        </td>
+    </tr>
+    <?php
 }
 
 $net_approved_budget = max(0, $total_approved_budget - $total_kembali_budget);
@@ -235,19 +465,24 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
         .item-nama      { font-weight: 700; font-size: 14.5px; color: #1e293b; }
         .item-meta      { font-size: 12px; color: #64748b; }
         
-        .real-badge     { border-radius: 20px; padding: 3px 10px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+        .real-badge     { border-radius: 20px; padding: 3px 9px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
         .rb-draft       { background: #ede9fe; color: #6d28d9; }
         .rb-wait        { background: #fef3c7; color: #b45309; }
         .rb-ok          { background: #dcfce7; color: #15803d; }
         .rb-rej         { background: #fee2e2; color: #b91c1c; }
 
-        .real-table     { width: 100%; font-size: 12.5px; margin-top: 8px; border-collapse: separate; border-spacing: 0; }
-        .real-table th  { background: #f8fafc; color: #64748b; font-weight: 600; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; font-size: 11.5px; }
-        .real-table td  { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+        .real-table     { width: 100%; font-size: 12px; margin-top: 6px; border-collapse: separate; border-spacing: 0; }
+        .real-table th  { background: #f8fafc; color: #64748b; font-weight: 600; padding: 8px 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; white-space: nowrap; }
+        .real-table td  { padding: 10px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
         .real-table tr:last-child td { border-bottom: none; }
 
-        .bukti-link     { display: inline-flex; align-items: center; gap: 4px; background: #e0f2fe; border-radius: 5px; padding: 2px 8px; font-size: 11px; color: #0369a1; text-decoration: none; margin: 2px; }
-        .bukti-link:hover { background: #bae6fd; text-decoration: none; }
+        .bukti-stack    { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+        .bukti-link     { display: inline-flex; align-items: center; gap: 5px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #0369a1; text-decoration: none; white-space: nowrap; transition: background .15s; }
+        .bukti-link:hover { background: #dbeafe; color: #0c4a6e; text-decoration: none; }
+        .bukti-link.bukti-susulan { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+        .bukti-link.bukti-susulan:hover { background: #fef3c7; color: #92400e; }
+        .aksi-btns      { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: nowrap; }
+        .aksi-btn       { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; padding: 0; }
         .prev-item      { background: #e0f2fe; border-radius: 5px; padding: 4px 10px; font-size: 11.5px; color: #0369a1; display: inline-block; margin: 3px; }
 
         /* ── Modal BKK/BKM Styling (Persis sesuai gambar) ── */
@@ -331,6 +566,10 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }
+        /* Pastikan modal konfirmasi & alert universal tampil di atas modal input kas */
+        #confirmModal, #alertModal {
+            z-index: 1080 !important;
+        }
     </style>
 </head>
 <body style="background: #f4f6f9;">
@@ -353,13 +592,17 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         </ul>
                     </div>
                     <div class="col-auto d-flex" style="gap:8px;">
-                        <?php if ($canInputRealisasi): ?>
+                        <?php if ($canInputBkk): ?>
                             <button type="button" class="btn btn-primary font-weight-bold" onclick="openKasModal('BKK', 0)">
                                 <i class="fas fa-plus-circle mr-1"></i> Input Transaksi Kas (BKK / BKM)
                             </button>
-                        <?php else: ?>
+                        <?php elseif ($canInputKas): ?>
+                            <button type="button" class="btn btn-success font-weight-bold" onclick="openKasModal('BKM', 0)">
+                                <i class="fas fa-arrow-turn-down mr-1"></i> Input BKM (Anggaran Kas Besar)
+                            </button>
+                        <?php elseif ($isOwner): ?>
                             <button type="button" class="btn btn-secondary font-weight-bold" disabled
-                                    title="Belum bisa input transaksi - status budget masih '<?= htmlspecialchars($budget['status']) ?>', harus sampai 'Finance (Realisasi)' dulu.">
+                                    title="Belum bisa input transaksi - status budget masih '<?= htmlspecialchars($budget['status']) ?>', menunggu approval Asmen / Manager.">
                                 <i class="fas fa-lock mr-1"></i> Input Transaksi Kas (BKK / BKM)
                             </button>
                         <?php endif; ?>
@@ -379,14 +622,37 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
             </div>
             <?php unset($_SESSION[$t]); endif; endforeach; ?>
 
-            <?php if (!$canInputRealisasi): ?>
-            <div class="alert alert-warning d-flex align-items-center">
-                <i class="fas fa-lock mr-2 fa-lg"></i>
-                <div>
-                    <strong>Input transaksi belum bisa dilakukan.</strong> Status anggaran ini masih
-                    <strong>"<?= htmlspecialchars($budget['status']) ?>"</strong> — realisasi baru bisa diinput setelah
-                    anggaran disetujui sampai tahap <strong>"Finance (Realisasi)"</strong>.
+            <?php if (!$canInputBkk): ?>
+            <div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap" style="gap:10px;">
+                <div class="d-flex align-items-center">
+                    <i class="fas fa-lock mr-2 fa-lg"></i>
+                    <div>
+                        <?php if (!$isOwner): ?>
+                            <strong>Mode lihat saja.</strong> Input transaksi hanya bisa dilakukan oleh pembuat anggaran ini (<?= htmlspecialchars($budget['nama_pembuat'] ?? '-') ?>).
+                        <?php elseif (!$isBudgetApproved): ?>
+                            <strong>Input transaksi belum bisa dilakukan.</strong> Status anggaran ini masih
+                            <strong>"<?= htmlspecialchars($budget['status']) ?>"</strong> — BKM &amp; realisasi baru bisa diinput setelah disetujui oleh Asmen / Manager.
+                        <?php else: ?>
+                            <strong>Langkah Awal Realisasi — Input BKM Terlebih Dahulu:</strong>
+                            Silakan masukkan <strong>BKM (Bukti Kas Masuk)</strong> terlebih dahulu (pilih <strong>Anggaran Kas Besar</strong> untuk anggaran berjalan, atau <strong>Non Budget / Kas Kecil GA</strong> untuk dana di luar rencana) beserta nominal dan buktinya agar realisasi BKK dapat digunakan.
+                        <?php endif; ?>
+                    </div>
                 </div>
+                <?php if ($canInputKas): ?>
+                    <button type="button" class="btn btn-sm btn-success font-weight-bold" onclick="openKasModal('BKM', 0)">
+                        <i class="fas fa-plus-circle mr-1"></i> Input BKM Sekarang
+                    </button>
+                <?php endif; ?>
+            </div>
+            <?php elseif (!$hasBkmAnggaranBesar && $canInputKas): ?>
+            <div class="alert alert-info d-flex align-items-center justify-content-between flex-wrap" style="gap:10px;">
+                <div>
+                    <i class="fas fa-info-circle mr-2"></i>
+                    <strong>BKM Non-Budget / Kas Kecil GA aktif:</strong> Anda sudah bisa input <strong>BKK Di Luar Anggaran (Non-Budget)</strong>. Untuk merealisasikan item rencana anggaran, input juga BKM <strong>Anggaran Kas Besar</strong>.
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="openKasModal('BKK', 'NON_BUDGET')">
+                    <i class="fas fa-plus mr-1"></i> Input BKK Non-Budget
+                </button>
             </div>
             <?php endif; ?>
 
@@ -422,12 +688,30 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                             &nbsp;·&nbsp; Pembuat: <strong><?= htmlspecialchars($budget['nama_pembuat'] ?? '-') ?></strong>
                         </span>
                     </div>
-                    <div>
+                    <div class="d-flex flex-wrap align-items-center" style="gap:6px;">
                         <span class="badge p-2 px-3 font-weight-bold" style="font-size:12px; <?= $budget['status'] === 'Active' ? 'background:#dcfce7; color:#15803d; border:1px solid #86efac;' : 'background:#fef3c7; color:#b45309; border:1px solid #fde68a;' ?>">
                             <i class="fas fa-<?= $budget['status'] === 'Active' ? 'check-circle' : 'clock' ?> mr-1"></i> Status Budget: <?= htmlspecialchars($budget['status']) ?>
                         </span>
+                        <?php if ($is_bertahap): ?>
+                        <span class="badge p-2 px-3 font-weight-bold" style="font-size:12px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d;">
+                            <i class="fas fa-layer-group mr-1"></i> Penyaluran Bertahap
+                        </span>
+                        <?php endif; ?>
                     </div>
                 </div>
+
+                <?php if ($is_bertahap): ?>
+                <div class="alert mb-0 mt-3 py-2 px-3 d-flex flex-wrap align-items-center justify-content-between" style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; border-radius:8px; font-size:12.5px; color:#78350f; gap:8px;">
+                    <div>
+                        <i class="fas fa-layer-group mr-1 text-warning"></i>
+                        <strong>Alokasi Dana Bertahap:</strong> Master Anggaran baru menyalurkan
+                        <strong>Rp <?= number_format($dana_cair_master, 0, ',', '.') ?></strong>
+                        dari total pagu pengajuan <strong>Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></strong>.
+                        Sisa <strong>Rp <?= number_format($sisa_menunggu_master, 0, ',', '.') ?></strong> menunggu penyaluran tahap berikutnya.
+                    </div>
+                    <span class="badge badge-warning text-dark px-2 py-1" style="font-size:11px;">Maks. BKK aktif: Rp <?= number_format($dana_cair_master, 0, ',', '.') ?></span>
+                </div>
+                <?php endif; ?>
 
                 <!-- 4 Summary Cards Bersih & Kontras Tinggi -->
                 <div class="row mt-3">
@@ -435,9 +719,17 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         <div class="sc-card card-alokasi">
                             <div class="d-flex justify-content-between align-items-start">
                                 <div>
-                                    <div class="sc-label">Total Alokasi Anggaran</div>
+                                    <div class="sc-label"><?= $is_bertahap ? 'Dana Cair (Bertahap)' : 'Total Alokasi Anggaran' ?></div>
                                     <div class="sc-value">Rp <?= number_format($total_alokasi_budget, 0, ',', '.') ?></div>
+                                    <?php if ($is_bertahap): ?>
+                                        <div class="sc-sub font-weight-bold" style="color:#b45309;"><i class="fa-solid fa-coins mr-1"></i>Dari Pagu Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></div>
+                                    <?php elseif ($budget['review_decision'] === 'Dikoreksi'): ?>
+                                        <div class="sc-sub" style="color:#b45309;"><i class="fa-solid fa-pen mr-1"></i>Dikoreksi Finance dari pengajuan Rp <?= number_format($total_alokasi_asli, 0, ',', '.') ?></div>
+                                    <?php endif; ?>
                                     <div class="sc-sub"><i class="fa-solid fa-layer-group mr-1"></i><?= count($items) ?> Item Rincian</div>
+                                    <?php if ($bkm_anggaran_besar_total > 0): ?>
+                                        <div class="sc-sub font-weight-bold text-success"><i class="fa-solid fa-arrow-turn-down mr-1"></i>BKM Anggaran Kas Besar: Rp <?= number_format($bkm_anggaran_besar_total, 0, ',', '.') ?></div>
+                                    <?php endif; ?>
                                 </div>
                                 <div class="sc-icon" style="color:#2563eb;">
                                     <i class="fa-solid fa-wallet fa-xl"></i>
@@ -513,6 +805,102 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                     <canvas id="chartHarian" height="80"></canvas>
                 </div>
             </div>
+
+            <!-- Histori Kas Masuk (BKM Kategori) -->
+            <?php if (!empty($bkm_kategori_reals)): ?>
+            <div class="card mb-4 border-success" style="border-left: 4px solid #047857;">
+                <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap" style="gap:8px;">
+                    <h6 class="mb-0 font-weight-bold text-success">
+                        <i class="fas fa-arrow-turn-down mr-1"></i> Riwayat Kas Masuk (BKM) Anggaran
+                    </h6>
+                    <?php if ($canInputKas): ?>
+                    <button type="button" class="btn btn-xs btn-outline-success py-1 px-2" style="font-size:12px;" onclick="openKasModal('BKM', 0)">
+                        <i class="fas fa-plus mr-1"></i> Input BKM
+                    </button>
+                    <?php endif; ?>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="real-table mb-0">
+                            <thead>
+                                <tr>
+                                    <th style="width:4%;">No</th>
+                                    <th style="width:16%;">No. Transaksi</th>
+                                    <th style="width:14%;">Kategori</th>
+                                    <th style="width:10%;">Tanggal</th>
+                                    <th style="width:22%;">Diterima Dari / Keperluan</th>
+                                    <th style="width:13%;" class="text-right">Jumlah (Rp)</th>
+                                    <th style="width:11%;">Status</th>
+                                    <th style="width:10%;" class="text-center">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php $bkm_no = 1; foreach ($bkm_kategori_reals as $rl):
+                                    $st = $rl['status'];
+                                    $del_st = $rl['delete_status'] ?? 'None';
+                                    $nom_disp = (float)($rl['uang_kembali'] ?: $rl['nominal_realisasi']);
+                                    $can_edit_bkm = in_array($st, ['Draft', 'Ditolak'], true) && $del_st !== 'Approved';
+                                ?>
+                                <tr>
+                                    <td><?= $bkm_no++ ?></td>
+                                    <td><span class="font-weight-bold text-dark font-monospace" style="font-size:12px;"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></span></td>
+                                    <td>
+                                        <span class="badge badge-success px-2 py-1"><?= htmlspecialchars($rl['bkm_kategori']) ?></span>
+                                        <?php if (!empty($rl['no_ppx_ref'])): ?>
+                                            <div class="mt-1"><span class="badge badge-light border text-primary font-monospace" style="font-size:10.5px;">Ref PPX: <?= htmlspecialchars($rl['no_ppx_ref']) ?></span></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
+                                    <td>
+                                        <strong><?= htmlspecialchars($rl['dibayar_kepada'] ?: ($rl['keperluan'] ?: '—')) ?></strong>
+                                        <?php if (!empty($rl['keperluan']) && $rl['keperluan'] !== $rl['dibayar_kepada']): ?>
+                                            <div class="text-muted small"><?= htmlspecialchars($rl['keperluan']) ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-right font-weight-bold text-success">+ Rp <?= number_format($nom_disp, 0, ',', '.') ?></td>
+                                    <td>
+                                        <?php if ($del_st === 'Approved'): ?>
+                                            <span class="real-badge rb-rej">Dibatalkan</span>
+                                        <?php elseif ($st === 'Disetujui'): ?>
+                                            <span class="real-badge rb-ok"><i class="fas fa-check-circle mr-1"></i> Disetujui</span>
+                                        <?php elseif ($st === 'Draft'): ?>
+                                            <span class="real-badge rb-draft"><i class="fas fa-pencil mr-1"></i> Draft</span>
+                                        <?php elseif ($st === 'Ditolak'): ?>
+                                            <span class="real-badge rb-rej"><i class="fas fa-times-circle mr-1"></i> Ditolak</span>
+                                        <?php else: ?>
+                                            <span class="real-badge rb-wait"><i class="fas fa-clock mr-1"></i> Menunggu Asmen</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-center">
+                                        <div class="d-flex justify-content-center" style="gap:4px;">
+                                            <a href="cetak_bkk.php?id=<?= $rl['id_real_detail'] ?>&from=detail" target="_blank" class="btn btn-outline-secondary btn-sm aksi-btn" title="Cetak BKM">
+                                                <i class="fas fa-print fa-xs"></i>
+                                            </a>
+                                            <?php if ($isOwner && $can_edit_bkm): ?>
+                                            <button type="button" class="btn btn-outline-info btn-sm aksi-btn" title="Edit BKM" onclick="editKasTransaction(<?= htmlspecialchars(json_encode($rl)) ?>)">
+                                                <i class="fas fa-edit fa-xs"></i>
+                                            </button>
+                                            <?php endif; ?>
+                                            <?php if ($isOwner && $st === 'Draft'): ?>
+                                            <form action="save_realisasi.php" method="POST" style="display:inline;" data-confirm="Hapus draft BKM ini?" data-confirm-type="delete">
+                                                <input type="hidden" name="id_budget" value="<?= $id_budget ?>">
+                                                <input type="hidden" name="id_real_detail" value="<?= $rl['id_real_detail'] ?>">
+                                                <input type="hidden" name="action" value="delete">
+                                                <button type="submit" class="btn btn-outline-danger btn-sm aksi-btn" title="Hapus Draft">
+                                                    <i class="fas fa-trash fa-xs"></i>
+                                                </button>
+                                            </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <?php endif; ?>
 
             <!-- Rincian Item Anggaran -->
             <h5 class="mb-3 font-weight-bold">
@@ -597,14 +985,14 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                                     <?php endif; ?>
                                 </div>
                                 <div class="mt-2">
-                                    <?php if ($canInputRealisasi): ?>
+                                    <?php if ($canInputBkk && $hasBkmAnggaranBesar): ?>
                                         <button type="button" class="btn btn-sm btn-outline-primary"
                                                 onclick="openKasModal('BKK', <?= $it_id ?>)">
                                             <i class="fas fa-plus mr-1"></i> Input Transaksi
                                         </button>
-                                    <?php else: ?>
+                                    <?php elseif ($isOwner): ?>
                                         <button type="button" class="btn btn-sm btn-outline-secondary" disabled
-                                                title="Status budget belum 'Finance (Realisasi)'">
+                                                title="<?= !$isBudgetApproved ? "Status budget masih '{$budget['status']}', menunggu approval Asmen / Manager" : 'Input BKM Anggaran Kas Besar terlebih dahulu untuk mengaktifkan realisasi BKK item rencana anggaran' ?>">
                                             <i class="fas fa-lock mr-1"></i> Input Transaksi
                                         </button>
                                     <?php endif; ?>
@@ -623,160 +1011,21 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                                     <table class="real-table">
                                         <thead>
                                             <tr>
-                                                <th width="4%">No</th>
-                                                <th width="10%">Jenis</th>
-                                                <th width="13%">No. Transaksi</th>
-                                                <th width="10%">Tanggal</th>
-                                                <th width="18%">Dibayar Kepada / Vendor</th>
-                                                <th width="14%" class="text-right">Jumlah (Rp)</th>
-                                                <th width="13%">Bukti Nota</th>
-                                                <th width="12%">Status</th>
-                                                <th width="6%" class="text-center">Aksi</th>
+                                                <th style="width:3%;">No</th>
+                                                <th style="width:6%;">Jenis</th>
+                                                <th style="width:14%;">No. Transaksi</th>
+                                                <th style="width:9%;">Tanggal</th>
+                                                <th style="width:20%;">Dibayar Kepada / Vendor</th>
+                                                <th style="width:12%;" class="text-right">Jumlah (Rp)</th>
+                                                <th style="width:14%;">Bukti Nota</th>
+                                                <th style="width:12%;">Status</th>
+                                                <th style="width:10%;" class="text-center">Aksi</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            <?php $r_no = 1; foreach ($item_reals as $rl): 
-                                                $st = $rl['status'];
-                                                $del_st = $rl['delete_status'] ?? 'None';
-                                                $st_badge = 'rb-wait';
-                                                $st_lbl = $st;
-                                                if ($del_st === 'Approved') {
-                                                    $st_badge = 'rb-rej';
-                                                    $st_lbl = '<i class="fas fa-ban mr-1"></i> Dibatalkan';
-                                                } elseif ($del_st === 'Requested') {
-                                                    $st_badge = 'rb-wait';
-                                                    $st_lbl = '<i class="fas fa-hourglass-half mr-1"></i> Pengajuan Hapus';
-                                                } elseif ($st === 'Disetujui') {
-                                                    $st_badge = 'rb-ok';
-                                                    $st_lbl = '<i class="fas fa-check-circle mr-1"></i> Disetujui';
-                                                } elseif ($st === 'Ditolak') {
-                                                    $st_badge = 'rb-rej';
-                                                    $st_lbl = '<i class="fas fa-times-circle mr-1"></i> Ditolak';
-                                                } elseif ($st === 'Draft') {
-                                                    $st_badge = 'rb-draft';
-                                                    $st_lbl = '<i class="fas fa-pencil mr-1"></i> Draft';
-                                                } else {
-                                                    $st_lbl = '<i class="fas fa-clock mr-1"></i> Menunggu Asmen';
-                                                }
-                                                $can_edit = in_array($st, ['Draft', 'Ditolak']) && $del_st !== 'Approved';
-                                                $is_bkm   = ($rl['jenis_transaksi'] === 'BKM');
-                                                $nom_disp = $is_bkm ? (float)$rl['uang_kembali'] : (float)$rl['nominal_realisasi'];
-                                            ?>
-                                            <tr style="<?= $del_st === 'Approved' ? 'opacity:0.6; background:#f8fafc;' : '' ?>">
-                                                <td><?= $r_no++ ?></td>
-                                                <td>
-                                                    <span class="badge badge-<?= $is_bkm ? 'success' : 'primary' ?> px-2 py-1 font-weight-bold" style="font-size:10.5px;">
-                                                        <?= $rl['jenis_transaksi'] ?>
-                                                    </span>
-                                                </td>
-                                                <td>
-                                                    <span class="font-weight-bold text-dark font-monospace" style="font-size:12px;"><?= htmlspecialchars($rl['no_realisasi'] ?: '-') ?></span>
-                                                </td>
-                                                <td><?= $rl['tanggal_realisasi'] ? date('d/m/Y', strtotime($rl['tanggal_realisasi'])) : '-' ?></td>
-                                                <td>
-                                                    <strong><?= htmlspecialchars($rl['dibayar_kepada'] ?: ($rl['keperluan'] ?: '—')) ?></strong>
-                                                    <?php if ($rl['catatan'] && $rl['catatan'] !== $rl['dibayar_kepada']): ?>
-                                                    <div class="text-muted small"><?= htmlspecialchars($rl['catatan']) ?></div>
-                                                    <?php endif; ?>
-                                                    <?php if ($rl['catatan_approval']): ?>
-                                                    <div class="text-danger small mt-1 font-italic">
-                                                        <i class="fas fa-comment mr-1"></i> Catatan Asmen: <?= htmlspecialchars($rl['catatan_approval']) ?>
-                                                    </div>
-                                                    <?php endif; ?>
-                                                    <?php if ($del_st === 'Requested'): ?>
-                                                    <div class="text-warning small mt-1">
-                                                        <i class="fas fa-exclamation-triangle mr-1"></i> <strong>Alasan Hapus:</strong> <?= htmlspecialchars($rl['delete_reason'] ?? '-') ?>
-                                                    </div>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td class="text-right font-weight-bold <?= $is_bkm ? 'text-info' : 'text-success' ?>">
-                                                    <?php if ($del_st === 'Approved'): ?>
-                                                        <del class="text-muted">Rp <?= number_format($nom_disp, 0, ',', '.') ?></del>
-                                                    <?php else: ?>
-                                                        <?= $is_bkm ? '+ ' : '' ?>Rp <?= number_format($nom_disp, 0, ',', '.') ?>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td>
-                                                    <?php if (!empty($rl['bukti_files'])): ?>
-                                                        <?php foreach (explode(',', $rl['bukti_files']) as $bf): 
-                                                            $bf = trim($bf); if (!$bf) continue;
-                                                            $ext = strtolower(pathinfo($bf, PATHINFO_EXTENSION));
-                                                            $ic = in_array($ext, ['jpg','jpeg','png']) ? 'fa-image' : 'fa-file-pdf';
-                                                        ?>
-                                                        <a href="../uploads/realisasi/<?= htmlspecialchars($bf) ?>" target="_blank" class="bukti-link">
-                                                            <i class="fas <?= $ic ?>"></i> <?= htmlspecialchars($bf) ?>
-                                                        </a>
-                                                        <?php endforeach; ?>
-                                                    <?php else: ?>
-                                                        <span class="text-muted small">—</span>
-                                                    <?php endif; ?>
-                                                    <?php if (!empty($rl['nota_susulan_files'])): ?>
-                                                        <div class="mt-1">
-                                                            <span class="badge badge-info" style="font-size:10px;"><i class="fas fa-paperclip mr-1"></i>Susulan</span>
-                                                            <?php foreach (explode(',', $rl['nota_susulan_files']) as $nsf): $nsf = trim($nsf); if (!$nsf) continue; ?>
-                                                                <a href="../uploads/realisasi/<?= htmlspecialchars($nsf) ?>" target="_blank" class="bukti-link" style="background:#fef3c7; color:#b45309;">
-                                                                    <i class="fas fa-file"></i> <?= htmlspecialchars($nsf) ?>
-                                                                </a>
-                                                            <?php endforeach; ?>
-                                                        </div>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td>
-                                                    <span class="real-badge <?= $st_badge ?>"><?= $st_lbl ?></span>
-                                                    <?php if ($rl['approved_by'] && $st === 'Disetujui'): ?>
-                                                    <div class="text-muted" style="font-size:10px;">Oleh: <?= htmlspecialchars($rl['approver_name'] ?? 'Asmen') ?></div>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td class="text-center">
-                                                    <div class="btn-group btn-group-sm">
-                                                        <!-- Cetak Bukti BKK / BKM -->
-                                                        <a href="cetak_bkk.php?id=<?= $rl['id_real_detail'] ?>" target="_blank"
-                                                           class="btn btn-outline-secondary btn-sm p-1 px-2" title="Cetak Bukti Transaksi">
-                                                            <i class="fas fa-print fa-xs"></i>
-                                                        </a>
-
-                                                        <!-- Tombol Nota Susulan (BKK) -->
-                                                        <?php if ($rl['jenis_transaksi'] === 'BKK' && $del_st !== 'Approved'): ?>
-                                                        <button type="button" class="btn btn-outline-primary btn-sm p-1 px-2"
-                                                                title="Unggah Nota Susulan"
-                                                                onclick="openNotaSusulan(<?= $rl['id_real_detail'] ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
-                                                            <i class="fas fa-paperclip fa-xs"></i>
-                                                        </button>
-                                                        <?php endif; ?>
-
-                                                        <!-- Edit (Draft / Ditolak) -->
-                                                        <?php if ($can_edit): ?>
-                                                        <button type="button" class="btn btn-outline-info btn-sm p-1 px-2"
-                                                                title="Edit Transaksi"
-                                                                onclick="editKasTransaction(<?= htmlspecialchars(json_encode($rl)) ?>)">
-                                                            <i class="fas fa-edit fa-xs"></i>
-                                                        </button>
-                                                        <?php endif; ?>
-
-                                                        <!-- Hapus Draft Langsung -->
-                                                        <?php if ($st === 'Draft'): ?>
-                                                        <form action="save_realisasi.php" method="POST" style="display:inline;" data-confirm="Hapus draft transaksi ini?" data-confirm-type="delete">
-                                                            <input type="hidden" name="id_budget" value="<?= $id_budget ?>">
-                                                            <input type="hidden" name="id_real_detail" value="<?= $rl['id_real_detail'] ?>">
-                                                            <input type="hidden" name="action" value="delete">
-                                                            <button type="submit" class="btn btn-outline-danger btn-sm p-1 px-2" title="Hapus Draft">
-                                                                <i class="fas fa-trash fa-xs"></i>
-                                                            </button>
-                                                        </form>
-                                                        <?php endif; ?>
-
-                                                        <!-- Pengajuan Hapus untuk Transaksi yang sudah Disetujui -->
-                                                        <?php if ($st === 'Disetujui' && $del_st === 'None'): ?>
-                                                        <button type="button" class="btn btn-outline-danger btn-sm p-1 px-2"
-                                                                title="Ajukan Hapus / Pembatalan Transaksi"
-                                                                onclick="openRequestDelete(<?= $rl['id_real_detail'] ?>, '<?= htmlspecialchars($rl['no_realisasi'] ?: '') ?>')">
-                                                            <i class="fas fa-trash-alt fa-xs"></i>
-                                                        </button>
-                                                        <?php endif; ?>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                            <?php endforeach; ?>
+                                            <?php $r_no = 1; foreach ($item_reals as $rl) {
+                                                render_realisasi_tx_row($rl, $r_no++, $id_budget, $isOwner, false);
+                                            } ?>
                                         </tbody>
                                     </table>
                                 </div>
@@ -787,6 +1036,59 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                     </div> <!-- /category body -->
                 </div> <!-- /category-block -->
                 <?php endforeach; ?>
+            <?php endif; ?>
+
+            <!-- Realisasi BKK Di Luar Anggaran (Non-Budget) -->
+            <?php if (!empty($non_budget_bkk_reals) || $canInputBkk): ?>
+            <div class="category-block" style="border-color:#fde68a;">
+                <div class="category-head" style="background:#fffbeb; border-bottom:1px solid #fde68a;">
+                    <span style="color:#92400e; font-weight:700;">
+                        <i class="fas fa-bolt mr-2 text-warning"></i>Realisasi Di Luar Anggaran (Non-Budget BKK)
+                    </span>
+                    <div class="d-flex align-items-center" style="gap:8px;">
+                        <?php if ($non_budget_approved_total > 0): ?>
+                        <span class="badge badge-warning text-dark px-3 py-1 font-weight-bold" style="font-size:12px;">
+                            Disetujui: Rp <?= number_format($non_budget_approved_total, 0, ',', '.') ?>
+                        </span>
+                        <?php endif; ?>
+                        <?php if ($canInputBkk): ?>
+                        <button type="button" class="btn btn-sm btn-outline-warning text-dark font-weight-bold" onclick="openKasModal('BKK', 'NON_BUDGET')">
+                            <i class="fas fa-plus mr-1"></i> Input BKK Non-Budget
+                        </button>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <div class="p-3">
+                    <?php if (empty($non_budget_bkk_reals)): ?>
+                        <div class="text-muted small py-1 font-italic">
+                            <i class="fas fa-info-circle mr-1"></i> Belum ada pengeluaran di luar rencana anggaran (Non-Budget) pada bulan ini.
+                        </div>
+                    <?php else: ?>
+                        <div class="table-responsive">
+                            <table class="real-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:3%;">No</th>
+                                        <th style="width:6%;">Jenis</th>
+                                        <th style="width:16%;">No. Transaksi &amp; Kategori</th>
+                                        <th style="width:9%;">Tanggal</th>
+                                        <th style="width:20%;">Dibayar Kepada / Vendor</th>
+                                        <th style="width:12%;" class="text-right">Jumlah (Rp)</th>
+                                        <th style="width:12%;">Bukti Nota</th>
+                                        <th style="width:12%;">Status</th>
+                                        <th style="width:10%;" class="text-center">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php $nb_no = 1; foreach ($non_budget_bkk_reals as $rl) {
+                                        render_realisasi_tx_row($rl, $nb_no++, $id_budget, $isOwner, true);
+                                    } ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
             <?php endif; ?>
 
         </div>
@@ -821,6 +1123,10 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                 <input type="hidden" name="id_budget" value="<?= $id_budget ?>">
                 <input type="hidden" name="id_real_detail" id="kasIdRealDetail" value="0">
                 <input type="hidden" name="jenis_transaksi" id="kasJenisTransaksi" value="BKK">
+                <input type="hidden" name="action" id="kasSubmitAction" value="submit">
+                <input type="hidden" id="kasOldNominal" value="0">
+                <input type="hidden" id="kasOldStatus" value="">
+                <input type="hidden" id="kasOldItemId" value="0">
 
                 <div class="modal-body px-4 py-3" style="background: #ffffff;">
 
@@ -834,17 +1140,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         </button>
                     </div>
 
-                    <!-- Informative Hint: BKK vs BKM -->
-                    <div id="kasTabHint" class="alert py-2 px-3 small mb-2" style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; border-radius:8px;">
-                        <i class="fas fa-info-circle mr-1"></i> <strong>BKK (Bukti Kas Keluar):</strong> Digunakan saat uang keluar untuk belanja/operasional riil. Transaksi ini <strong>MEMOTONG ANGGARAN</strong> (mengurangi sisa alokasi).
-                    </div>
-                    
-                    <!-- Aturan Approval Otomatis (Fase 2 Item 7) -->
-                    <div class="alert alert-light border small text-muted mb-3 py-2 px-3" style="border-radius:8px; font-size:11.5px; background:#f8fafc;">
-                        <i class="fas fa-shield-alt text-success mr-1"></i> <strong>Aturan Approval:</strong> Transaksi &le; Rp 5.000.000 dan tidak over budget akan <strong>langsung disetujui otomatis</strong>. Transaksi &gt; Rp 5.000.000 atau over budget wajib diapprove oleh Asmen Finance.
-                    </div>
-
-                    <!-- Row 1: Tanggal, Dibayar Kepada, Keperluan -->
+                    <!-- Row 1: Tanggal, Dibayar Kepada / Diterima Dari, Keperluan -->
                     <div class="row mb-3">
                         <div class="col-md-3">
                             <label class="small font-weight-bold text-dark mb-1">Tanggal</label>
@@ -853,6 +1149,12 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         <div class="col-md-4">
                             <label class="small font-weight-bold text-dark mb-1" id="lblDibayar">Dibayar Kepada</label>
                             <input type="text" name="dibayar_kepada" id="kasDibayar" class="form-control" placeholder="Nama toko / vendor / karyawan" required>
+                            <select name="dibayar_kepada" id="kasDibayarSelect" class="form-control font-weight-bold" style="display:none;" disabled onchange="syncBkmCategoryFromSource()">
+                                <option value="">-- Pilih Kategori --</option>
+                                <option value="Anggaran Kas Besar">Anggaran Kas Besar</option>
+                                <option value="Anggaran Kas Kecil GA">Anggaran Kas Kecil GA</option>
+                                <option value="Non Budget">Non Budget</option>
+                            </select>
                         </div>
                         <div class="col-md-5">
                             <label class="small font-weight-bold text-dark mb-1">Keperluan</label>
@@ -863,12 +1165,12 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                     <!-- Section 1: Upload Nota / Kwitansi -->
                     <div class="mb-4">
                         <label class="font-weight-bold text-dark mb-2" style="font-size: 13.5px;">
-                            1. Upload Nota / Kwitansi
+                            1. Upload Nota / Kwitansi <span id="kasBuktiBadge" class="badge badge-light border text-muted font-weight-normal ml-1" style="font-size:11px;">Opsional</span>
                         </label>
                         <div class="drop-zone" onclick="document.getElementById('kasFileInput').click()">
                             <i class="fas fa-file-invoice text-primary fa-2x mb-2 d-block"></i>
-                            <p class="mb-1 text-muted" style="font-size: 13px;">
-                                Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — nota digabung ke dalam bukti transaksi
+                            <p class="mb-1 text-muted" id="kasBuktiHint" style="font-size: 13px;">
+                                Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — boleh dikosongkan dan menyusul lewat tombol <strong>Nota Susulan</strong>
                             </p>
                             <input type="file" id="kasFileInput" name="bukti[]" accept=".jpg,.jpeg,.png,.pdf" multiple style="display:none;" onchange="handleKasFiles(this)">
                             <div id="kasFilePreview" class="d-flex flex-wrap justify-content-center mt-2"></div>
@@ -881,7 +1183,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                             <label class="font-weight-bold text-dark mb-0" id="lblSection2" style="font-size: 13.5px;">
                                 2. Rincian Biaya / Akun yang Dibiayai
                             </label>
-                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="addKasRow()">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnAddKasRow" onclick="addKasRow()">
                                 <i class="fas fa-plus mr-1"></i> Tambah Baris
                             </button>
                         </div>
@@ -919,10 +1221,10 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                     </div>
                     <div class="d-flex" style="gap: 8px;">
                         <button type="button" class="btn btn-light border px-3" data-dismiss="modal">Tutup</button>
-                        <button type="submit" name="action" value="draft" class="btn btn-outline-primary px-3">
+                        <button type="submit" data-kas-action="draft" onclick="document.getElementById('kasSubmitAction').value='draft'" class="btn btn-outline-primary px-3">
                             <i class="fas fa-save mr-1"></i> Simpan Draft
                         </button>
-                        <button type="submit" name="action" value="submit" class="btn btn-primary px-4 font-weight-bold" id="btnSimpanKas" style="background:#1e3a8a; border-color:#1e3a8a;">
+                        <button type="submit" data-kas-action="submit" onclick="document.getElementById('kasSubmitAction').value='submit'" class="btn btn-primary px-4 font-weight-bold" id="btnSimpanKas" style="background:#1e3a8a; border-color:#1e3a8a;">
                             Simpan Transaksi
                         </button>
                     </div>
@@ -1008,12 +1310,21 @@ if ($layout_dir && file_exists($layout_dir . '/footer_js.php')) include $layout_
 const budgetItems = <?= json_encode(array_map(function($it) use ($real_by_detail) {
     $it_id = (int)$it['id_detail'];
     $item_reals = $real_by_detail[$it_id] ?? [];
-    $it_app = 0;
+    $it_bkk = 0;
+    $it_bkm = 0;
+    $it_pending = 0;
     foreach ($item_reals as $r) {
-        if ($r['status'] === 'Disetujui' && $r['jenis_transaksi'] === 'BKK') {
-            $it_app += (float)$r['nominal_realisasi'];
+        if ($r['status'] === 'Disetujui' && ($r['delete_status'] ?? 'None') !== 'Approved') {
+            if (($r['jenis_transaksi'] ?? 'BKK') === 'BKM') {
+                $it_bkm += (float)($r['uang_kembali'] ?: $r['nominal_realisasi']);
+            } else {
+                $it_bkk += (float)$r['nominal_realisasi'];
+            }
+        } elseif ($r['status'] === 'Menunggu Approval' && ($r['jenis_transaksi'] ?? 'BKK') === 'BKK' && ($r['delete_status'] ?? 'None') !== 'Approved') {
+            $it_pending += (float)$r['nominal_realisasi'];
         }
     }
+    $it_app = max(0, $it_bkk - $it_bkm);
     $sisa = max(0, (float)$it['total'] - $it_app);
     return [
         'id' => $it['id_detail'],
@@ -1022,37 +1333,87 @@ const budgetItems = <?= json_encode(array_map(function($it) use ($real_by_detail
         'kode' => $it['category_code'],
         'total' => (float)$it['total'],
         'terpakai' => $it_app,
+        'pending' => $it_pending,
         'sisa' => $sisa
     ];
 }, $items)) ?>;
 
-let currentJenis = 'BKK';
+const NON_BUDGET_CATEGORIES = <?= json_encode(array_map(function($c) {
+    return [
+        'id'   => (int)$c['id_category'],
+        'code' => (string)($c['category_code'] ?? ''),
+        'name' => (string)$c['category_name'],
+    ];
+}, $nb_categories), JSON_UNESCAPED_UNICODE) ?>;
 
-function switchKasTab(jenis) {
+const APPROVED_PPX_NON_BUDGET = <?= json_encode($approved_ppx_non_budget, JSON_UNESCAPED_UNICODE) ?>;
+
+let currentJenis = 'BKK';
+let kasHasExistingBukti = false;
+const CAN_INPUT_BKK = <?= $canInputBkk ? 'true' : 'false' ?>;
+const HAS_BKM_ANGGARAN_BESAR = <?= $hasBkmAnggaranBesar ? 'true' : 'false' ?>;
+const TOTAL_PAGU_BUDGET_NOW = <?= json_encode((float)$total_alokasi_budget) ?>;
+const BKM_BESAR_NOW = <?= json_encode((float)$bkm_anggaran_besar_total) ?>;
+
+function switchKasTab(jenis, preserveRows) {
+    if (jenis === 'BKK' && !CAN_INPUT_BKK) {
+        if (!preserveRows) {
+            showAlert('Silakan masukkan BKM Anggaran Kas Besar beserta bukti terlebih dahulu sebelum melakukan realisasi (BKK).', 'warning');
+        }
+        jenis = 'BKM';
+    }
+
+    const prevJenis = currentJenis;
     currentJenis = jenis;
     document.getElementById('kasJenisTransaksi').value = jenis;
     const btnBKK = document.getElementById('btnTabBKK');
     const btnBKM = document.getElementById('btnTabBKM');
     const tbl = document.getElementById('tableKasRincian');
     const lblDibayar = document.getElementById('lblDibayar');
+    const inpDibayar = document.getElementById('kasDibayar');
+    const selDibayar = document.getElementById('kasDibayarSelect');
     const btnSimpan = document.getElementById('btnSimpanKas');
-    const hint = document.getElementById('kasTabHint');
     const lblSec2 = document.getElementById('lblSection2');
     const thAkun = document.getElementById('thAkun');
     const lblTot = document.getElementById('lblTotalTrans');
+    const btnAddRow = document.getElementById('btnAddKasRow');
+    const buktiBadge = document.getElementById('kasBuktiBadge');
+    const buktiHint = document.getElementById('kasBuktiHint');
+
+    if (!CAN_INPUT_BKK && btnBKK) {
+        btnBKK.title = 'Input BKM Anggaran Kas Besar terlebih dahulu untuk mengaktifkan realisasi BKK';
+        btnBKK.innerHTML = '<i class="fas fa-lock mr-1"></i> BKK — Bukti Kas Keluar (Terkunci)';
+    } else if (btnBKK) {
+        btnBKK.title = '';
+        btnBKK.innerHTML = 'BKK — Bukti Kas Keluar (Pengeluaran)';
+    }
 
     if (jenis === 'BKK') {
         btnBKK.className = 'kas-tab-btn active-bkk';
         btnBKM.className = 'kas-tab-btn';
         tbl.classList.remove('table-bkm');
         lblDibayar.textContent = 'Dibayar Kepada';
-        document.getElementById('kasDibayar').placeholder = 'Nama toko / vendor / karyawan';
+        if (inpDibayar) {
+            inpDibayar.style.display = 'block';
+            inpDibayar.disabled = false;
+            inpDibayar.required = true;
+            inpDibayar.placeholder = 'Nama toko / vendor / karyawan';
+        }
+        if (selDibayar) {
+            selDibayar.style.display = 'none';
+            selDibayar.disabled = true;
+            selDibayar.required = false;
+        }
         document.getElementById('kasKeperluan').placeholder = 'Contoh: Pembelian ATK kantor';
         btnSimpan.style.background = '#1e3a8a';
         btnSimpan.style.borderColor = '#1e3a8a';
-        if (hint) {
-            hint.style.cssText = 'background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; border-radius:8px;';
-            hint.innerHTML = '<i class="fas fa-info-circle mr-1"></i> <strong>BKK (Bukti Kas Keluar):</strong> Digunakan saat uang keluar untuk belanja/operasional riil. Transaksi ini <strong>MEMOTONG ANGGARAN</strong> (mengurangi sisa alokasi).';
+        if (btnAddRow) btnAddRow.style.display = 'inline-block';
+        if (buktiBadge) {
+            buktiBadge.className = 'badge badge-light border text-muted font-weight-normal ml-1';
+            buktiBadge.textContent = 'Opsional';
+        }
+        if (buktiHint) {
+            buktiHint.innerHTML = 'Klik atau tarik file ke sini (foto JPG/PNG atau PDF, boleh lebih dari satu) — boleh dikosongkan dan menyusul lewat tombol <strong>Nota Susulan</strong>';
         }
         if (lblSec2) lblSec2.textContent = '2. Rincian Biaya / Akun yang Dibiayai';
         if (thAkun) thAkun.textContent = 'Akun Biaya yang Dikeluarkan (Memotong Anggaran)';
@@ -1062,24 +1423,52 @@ function switchKasTab(jenis) {
         btnBKK.className = 'kas-tab-btn';
         tbl.classList.add('table-bkm');
         lblDibayar.textContent = 'Diterima Dari';
-        document.getElementById('kasDibayar').placeholder = 'Nama pihak penyetor / toko pengembalian';
-        document.getElementById('kasKeperluan').placeholder = 'Contoh: Pengembalian sisa belanja ATK kantor';
+        if (inpDibayar) {
+            inpDibayar.style.display = 'none';
+            inpDibayar.disabled = true;
+            inpDibayar.required = false;
+        }
+        if (selDibayar) {
+            selDibayar.style.display = 'block';
+            selDibayar.disabled = false;
+            selDibayar.required = true;
+        }
+        document.getElementById('kasKeperluan').placeholder = 'Contoh: Penerimaan dana anggaran berjalan';
         btnSimpan.style.background = '#047857';
         btnSimpan.style.borderColor = '#047857';
-        if (hint) {
-            hint.style.cssText = 'background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; border-radius:8px;';
-            hint.innerHTML = '<i class="fas fa-arrow-turn-down mr-1"></i> <strong>BKM (Bukti Kas Masuk):</strong> Digunakan saat ada uang <strong>kembali masuk ke kas</strong> (sisa uang belanja / retur). Transaksi ini <strong>TIDAK MEMOTONG</strong>, melainkan <strong>MENGEMBALIKAN / MENAMBAH SISA ANGGARAN</strong> pada akun yang dipilih.';
+        if (btnAddRow) btnAddRow.style.display = 'none';
+        if (buktiBadge) {
+            buktiBadge.className = 'badge badge-danger font-weight-bold ml-1';
+            buktiBadge.textContent = 'Wajib';
         }
-        if (lblSec2) lblSec2.textContent = '2. Rincian Akun Anggaran yang Dikembalikan';
-        if (thAkun) thAkun.textContent = 'Akun Biaya yang Dikembalikan (Restore Anggaran)';
-        if (lblTot) lblTot.textContent = 'Total Kas Masuk / Pengembalian (BKM):';
+        if (buktiHint) {
+            buktiHint.innerHTML = 'Klik atau tarik file bukti transfer / kwitansi ke sini (JPG/PNG/PDF, <strong>wajib diunggah</strong>)';
+        }
+        if (lblSec2) lblSec2.textContent = '2. Kategori';
+        if (thAkun) thAkun.textContent = 'Kategori';
+        if (lblTot) lblTot.textContent = 'Total Kas Masuk (BKM):';
+    }
+
+    if (!preserveRows && prevJenis !== jenis) {
+        $('#tbodyKasRincian .select-akun').each(function() {
+            if ($(this).data('select2')) {
+                $(this).select2('destroy');
+            }
+        });
+        document.getElementById('tbodyKasRincian').innerHTML = '';
+        addKasRow('');
     }
 }
 
 function openKasModal(jenis, presetItemId) {
     document.getElementById('formTransaksiKas').reset();
     document.getElementById('kasIdRealDetail').value = '0';
+    document.getElementById('kasSubmitAction').value = 'submit';
+    document.getElementById('kasOldNominal').value = '0';
+    document.getElementById('kasOldStatus').value = '';
+    document.getElementById('kasOldItemId').value = '0';
     document.getElementById('kasFilePreview').innerHTML = '';
+    kasHasExistingBukti = false;
 
     // Destroy instance Select2 lama jika ada
     $('#tbodyKasRincian .select-akun').each(function() {
@@ -1090,18 +1479,131 @@ function openKasModal(jenis, presetItemId) {
     document.getElementById('tbodyKasRincian').innerHTML = '';
     document.getElementById('kasTanggal').value = '<?= date('Y-m-d') ?>';
 
-    switchKasTab(jenis || 'BKK');
-    addKasRow(presetItemId || 0);
+    const targetJenis = (!CAN_INPUT_BKK && (!jenis || jenis === 'BKK')) ? 'BKM' : (jenis || 'BKK');
+    switchKasTab(targetJenis, true);
+
+    if (targetJenis === 'BKM') {
+        const defaultKat = !CAN_INPUT_BKK ? 'Anggaran Kas Besar' : '';
+        const selDib = document.getElementById('kasDibayarSelect');
+        if (selDib) selDib.value = defaultKat;
+        addKasRow(defaultKat);
+    } else {
+        addKasRow(presetItemId || 0);
+    }
 
     $('#modalInputKas').modal('show');
 }
 
-function addKasRow(selectedId, keteranganVal, jumlahVal) {
+function syncBkmCategoryFromSource(presetPpxRef) {
+    const selDib = document.getElementById('kasDibayarSelect');
+    const kat = selDib ? selDib.value : '';
+    const hiddenKat = document.getElementById('bkmKategoriHidden');
+    const badgeKat = document.getElementById('bkmKategoriAutoLabel');
+    if (hiddenKat) hiddenKat.value = kat;
+    if (badgeKat) {
+        badgeKat.innerHTML = kat
+            ? `<span class="badge badge-success px-2 py-1" style="font-size:12px;">${escHtmlKas(kat)}</span>`
+            : `<span class="text-muted small font-italic">Mengikuti pilihan "Diterima Dari"</span>`;
+    }
+    const ppxWrap = document.getElementById('bkmNonBudgetPpxWrap');
+    const selPpx  = document.getElementById('selectBkmNoPpx');
+    if (ppxWrap) {
+        if (kat === 'Non Budget') {
+            ppxWrap.style.display = 'block';
+            if (selPpx) {
+                if (presetPpxRef && !Array.from(selPpx.options).some(o => o.value === presetPpxRef)) {
+                    const extraOpt = document.createElement('option');
+                    extraOpt.value = presetPpxRef;
+                    extraOpt.textContent = presetPpxRef + ' (Pengajuan PPX Terkait)';
+                    selPpx.appendChild(extraOpt);
+                }
+                if (presetPpxRef) selPpx.value = presetPpxRef;
+                selPpx.required = true;
+            }
+        } else {
+            ppxWrap.style.display = 'none';
+            if (selPpx) {
+                selPpx.required = false;
+                selPpx.value = '';
+            }
+        }
+    }
+}
+
+function onBkmPpxRefChange() {
+    const selPpx = document.getElementById('selectBkmNoPpx');
+    if (!selPpx || !selPpx.value) return;
+    const ppx = APPROVED_PPX_NON_BUDGET.find(p => p.no_ppx === selPpx.value);
+    if (!ppx) return;
+
+    const inpKep = document.getElementById('kasKeperluan');
+    if (inpKep && (!inpKep.value || inpKep.getAttribute('data-autofill-ppx') === '1')) {
+        inpKep.value = '[' + ppx.no_ppx + '] ' + ppx.tujuan;
+        inpKep.setAttribute('data-autofill-ppx', '1');
+    }
+    const inpJml = document.querySelector('#tbodyKasRincian .rupiah-kas');
+    if (inpJml && (!inpJml.value || inpJml.value === '0' || inpJml.getAttribute('data-autofill-ppx') === '1')) {
+        if (ppx.nominal > 0) {
+            inpJml.value = formatRupiah(Math.round(ppx.nominal));
+            inpJml.setAttribute('data-autofill-ppx', '1');
+            calcKasTotal();
+        }
+    }
+}
+
+function addKasRow(selectedId, keteranganVal, jumlahVal, selectedNbCatId, selectedPpxRef) {
     const tbody = document.getElementById('tbodyKasRincian');
     const tr = document.createElement('tr');
+    const ketText = keteranganVal || '';
+    const jmlText = jumlahVal ? formatRupiah(jumlahVal) : '';
+
+    if (currentJenis === 'BKM') {
+        const selDib = document.getElementById('kasDibayarSelect');
+        const activeKat = selectedId || (selDib ? selDib.value : '') || '';
+        if (selDib && activeKat && selDib.value !== activeKat) {
+            selDib.value = activeKat;
+        }
+
+        let ppxBoxHtml = '<div id="bkmNonBudgetPpxWrap" class="mt-2 p-2 rounded border" style="display:none; background:#fffbeb; border-color:#fde68a !important;">';
+        ppxBoxHtml += '<label class="small font-weight-bold text-dark mb-1 d-block"><i class="fas fa-file-signature mr-1 text-warning"></i> No. Pengajuan PPX yang Disetujui <span class="text-danger">*</span></label>';
+        if (APPROVED_PPX_NON_BUDGET.length > 0 || selectedPpxRef) {
+            ppxBoxHtml += '<select name="no_ppx_ref" id="selectBkmNoPpx" class="form-control form-control-sm font-weight-bold" onchange="onBkmPpxRefChange()">';
+            ppxBoxHtml += '<option value="">-- Pilih Pengajuan PPX (Uang Muka / Selesai) --</option>';
+            APPROVED_PPX_NON_BUDGET.forEach(p => {
+                const psel = (selectedPpxRef && p.no_ppx === selectedPpxRef) ? 'selected' : '';
+                ppxBoxHtml += `<option value="${escHtmlKas(p.no_ppx)}" ${psel}>[${escHtmlKas(p.no_ppx)}] ${escHtmlKas(p.tujuan)} — Rp ${formatRupiah(Math.round(p.nominal))} (${escHtmlKas(p.tanggal)}, ${escHtmlKas(p.status)})</option>`;
+            });
+            ppxBoxHtml += '</select>';
+            ppxBoxHtml += '<small class="text-muted d-block mt-1">BKM Non Budget wajib mengacu pada Pengajuan PPX yang sudah disetujui.</small>';
+        } else {
+            ppxBoxHtml += '<div class="small text-danger font-weight-bold mb-1"><i class="fas fa-exclamation-triangle mr-1"></i> Belum ada Pengajuan PPX Non-Budget yang disetujui (Uang Muka / Selesai).</div>';
+            ppxBoxHtml += '<a href="../z_pengajuan_ppx/add.php" target="_blank" class="btn btn-xs btn-warning text-dark font-weight-bold py-1 px-2" style="font-size:11px;"><i class="fas fa-plus mr-1"></i> Buat Pengajuan PPX Dulu</a>';
+        }
+        ppxBoxHtml += '</div>';
+
+        tr.innerHTML = `
+            <td style="min-width: 260px;">
+                <input type="hidden" name="bkm_kategori[]" id="bkmKategoriHidden" value="${escHtmlKas(activeKat)}">
+                <input type="hidden" name="item_detail_id[]" value="0">
+                <input type="hidden" name="non_budget_category_id[]" value="0">
+                <div id="bkmKategoriAutoLabel" class="py-1"></div>
+                ${ppxBoxHtml}
+            </td>
+            <td><input type="text" name="item_keterangan[]" class="form-control form-control-sm" placeholder="Keterangan (opsional)" value="${ketText}"></td>
+            <td><input type="text" name="item_jumlah[]" class="form-control form-control-sm rupiah-kas text-right font-weight-bold" placeholder="0" value="${jmlText}" oninput="calcKasTotal()" required></td>
+            <td class="text-center text-muted small">—</td>
+        `;
+        tbody.appendChild(tr);
+        syncBkmCategoryFromSource(selectedPpxRef || '');
+        calcKasTotal();
+        return;
+    }
+
+    const effSelectedId = selectedId ? String(selectedId) : (!HAS_BKM_ANGGARAN_BESAR ? 'NON_BUDGET' : '');
 
     let selectHtml = '<select name="item_detail_id[]" class="form-control form-control-sm select-akun" required style="width:100%;">';
     selectHtml += '<option value="">-- Ketik kode / nama untuk mencari --</option>';
+    selectHtml += `<option value="NON_BUDGET" ${effSelectedId === 'NON_BUDGET' ? 'selected' : ''}>[+] Di Luar Anggaran / Non-Budget</option>`;
 
     // Group by category
     const categories = {};
@@ -1112,22 +1614,30 @@ function addKasRow(selectedId, keteranganVal, jumlahVal) {
     });
 
     for (const [catName, catItems] of Object.entries(categories)) {
-        selectHtml += `<optgroup label="${catName}">`;
+        selectHtml += `<optgroup label="${escHtmlKas(catName)}">`;
         catItems.forEach(it => {
-            const sel = (selectedId && it.id == selectedId) ? 'selected' : '';
+            const sel = (effSelectedId && String(it.id) === effSelectedId) ? 'selected' : '';
+            const dis = (!HAS_BKM_ANGGARAN_BESAR) ? 'disabled' : '';
             const prefix = it.kode ? `[${it.kode}] ` : '';
-            selectHtml += `<option value="${it.id}" ${sel}>${prefix}${it.rincian} (Sisa: Rp ${formatRupiah(it.sisa)})</option>`;
+            selectHtml += `<option value="${it.id}" ${sel} ${dis}>${escHtmlKas(prefix + it.rincian)} (Sisa: Rp ${formatRupiah(it.sisa)})</option>`;
         });
         selectHtml += `</optgroup>`;
     }
-    selectHtml += '</select>';
+    selectHtml += '</select><input type="hidden" name="bkm_kategori[]" value="">';
 
-    const ketText = keteranganVal || '';
-    const jmlText = jumlahVal ? formatRupiah(jumlahVal) : '';
+    let nbCatHtml = '<div class="non-budget-cat-wrap mt-2" style="display:none;">';
+    nbCatHtml += '<select name="non_budget_category_id[]" class="form-control form-control-sm select-nb-cat">';
+    nbCatHtml += '<option value="">-- Pilih Kategori Biaya Non-Budget --</option>';
+    NON_BUDGET_CATEGORIES.forEach(nc => {
+        const nsel = (selectedNbCatId && String(nc.id) === String(selectedNbCatId)) ? 'selected' : '';
+        nbCatHtml += `<option value="${nc.id}" ${nsel}>${escHtmlKas(nc.name)}</option>`;
+    });
+    nbCatHtml += '</select></div>';
 
     tr.innerHTML = `
         <td style="min-width: 260px;">
             ${selectHtml}
+            ${nbCatHtml}
             <div class="akun-info-box small mt-1" style="display:none;"></div>
         </td>
         <td><input type="text" name="item_keterangan[]" class="form-control form-control-sm" placeholder="Keterangan (opsional)" value="${ketText}"></td>
@@ -1147,7 +1657,7 @@ function addKasRow(selectedId, keteranganVal, jumlahVal) {
         $sel.select2({
             dropdownParent: $('#modalInputKas'),
             width: '100%',
-            placeholder: 'mis. 5313 / BBM / Listrik',
+            placeholder: 'mis. Non-Budget / 5313 / BBM / Listrik',
             allowClear: true
         });
     }
@@ -1156,7 +1666,7 @@ function addKasRow(selectedId, keteranganVal, jumlahVal) {
     $sel.on('change', function() {
         updateAkunInfo($(this));
     });
-    if (selectedId) {
+    if (effSelectedId) {
         updateAkunInfo($sel);
     }
 
@@ -1164,15 +1674,39 @@ function addKasRow(selectedId, keteranganVal, jumlahVal) {
 }
 
 function updateAkunInfo($sel) {
-    const $box = $sel.closest('td').find('.akun-info-box');
+    const $td = $sel.closest('td');
+    const $box = $td.find('.akun-info-box');
+    const $nbWrap = $td.find('.non-budget-cat-wrap');
+    const $nbSel = $td.find('.select-nb-cat');
     const id = $sel.val();
+
+    if (id === 'NON_BUDGET') {
+        $nbWrap.show();
+        $nbSel.prop('required', true);
+        $box.css({
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            borderRadius: '6px',
+            padding: '5px 8px',
+            color: '#92400e'
+        }).html(
+            '<i class="fas fa-bolt mr-1 text-warning"></i> <strong>Di Luar Anggaran (Non-Budget):</strong> Pilih kategori biaya di atas. Transaksi ini akan masuk approval <strong>Asmen Finance</strong>.'
+        ).show();
+        return;
+    }
+
+    $nbWrap.hide();
+    $nbSel.prop('required', false).val('');
+
     const it = budgetItems.find(b => b.id == id);
     if (!it) {
         $box.hide().html('');
         return;
     }
-    const over = it.terpakai > it.total;
+    const terpakaiPlusPending = it.terpakai + (it.pending || 0);
+    const over = it.total > 0 && terpakaiPlusPending > it.total;
     const colorSisa = over ? '#dc2626' : '#0284c7';
+    const sisaEfektif = it.total - terpakaiPlusPending;
     $box.css({
         background: over ? '#fef2f2' : '#f8fafc',
         border: '1px solid ' + (over ? '#fecaca' : '#e2e8f0'),
@@ -1181,7 +1715,8 @@ function updateAkunInfo($sel) {
     }).html(
         `<span class="text-muted">Budget:</span> <strong>Rp ${formatRupiah(it.total)}</strong>` +
         ` &nbsp;|&nbsp; <span class="text-muted">Realisasi:</span> <strong>Rp ${formatRupiah(it.terpakai)}</strong>` +
-        ` &nbsp;|&nbsp; <span class="text-muted">${over ? 'Kelebihan' : 'Sisa'}:</span> <strong style="color:${colorSisa}">Rp ${formatRupiah(Math.abs(it.total - it.terpakai))}</strong>` +
+        ((it.pending || 0) > 0 ? ` &nbsp;|&nbsp; <span class="text-muted">Menunggu:</span> <strong style="color:#b45309">Rp ${formatRupiah(it.pending)}</strong>` : '') +
+        ` &nbsp;|&nbsp; <span class="text-muted">${over ? 'Kelebihan' : 'Sisa'}:</span> <strong style="color:${colorSisa}">Rp ${formatRupiah(Math.abs(sisaEfektif))}</strong>` +
         (over ? ' <span class="badge badge-danger ml-1">Over Budget</span>' : '')
     ).show();
 }
@@ -1209,7 +1744,183 @@ function calcKasTotal() {
         total += parseInt(val || 0);
     });
     document.getElementById('kasTotalDisplay').textContent = 'Rp ' + formatRupiah(total);
+    return total;
 }
+
+// Peringatan Over Budget sebelum simpan (per item & total anggaran) ----------
+const NET_APPROVED_BUDGET_NOW     = <?= json_encode((float)$net_approved_budget) ?>;
+const TOTAL_PENDING_BKK_NOW       = <?= json_encode((float)$total_pending_bkk_budget) ?>;
+const TOTAL_ALOKASI_BUDGET_NOW    = <?= json_encode((float)$total_alokasi_budget) ?>;
+
+function escHtmlKas(str) {
+    return String(str || '').replace(/[&<>"']/g, function(m) {
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m];
+    });
+}
+
+// Pastikan backdrop confirmModal / alertModal tetap berada di bawah modal (1080) & di atas #modalInputKas (1050)
+$(document).on('show.bs.modal', '#confirmModal, #alertModal', function() {
+    setTimeout(function() {
+        var $bds = $('.modal-backdrop');
+        if ($bds.length > 1) {
+            $bds.last().css('z-index', 1075);
+        }
+    }, 0);
+});
+$(document).on('hidden.bs.modal', '#confirmModal, #alertModal', function() {
+    if ($('.modal.show').length > 0) {
+        $('body').addClass('modal-open');
+    }
+});
+
+$('#formTransaksiKas').on('submit', function(e) {
+    const $form = $(this);
+    if ($form.attr('data-confirmed') === '1') {
+        $form.removeAttr('data-confirmed');
+        return true;
+    }
+
+    // Sinkronkan tombol yang men-trigger submit (termasuk via Enter)
+    const submitter = e.originalEvent && e.originalEvent.submitter ? e.originalEvent.submitter : null;
+    if (submitter && submitter.getAttribute('data-kas-action')) {
+        document.getElementById('kasSubmitAction').value = submitter.getAttribute('data-kas-action');
+    }
+
+    const jenis = document.getElementById('kasJenisTransaksi').value;
+    if (jenis === 'BKM') {
+        const selDib = document.getElementById('kasDibayarSelect');
+        const katVal = selDib ? selDib.value : '';
+        if (!katVal) {
+            e.preventDefault();
+            showAlert('Silakan pilih Diterima Dari / Kategori terlebih dahulu!', 'warning');
+            return false;
+        }
+        const hiddenKat = document.getElementById('bkmKategoriHidden');
+        if (hiddenKat) hiddenKat.value = katVal;
+
+        if (katVal === 'Non Budget') {
+            const selPpx = document.getElementById('selectBkmNoPpx');
+            if (!selPpx || !selPpx.value) {
+                e.preventDefault();
+                showAlert('Untuk BKM Non Budget, wajib memilih Nomor Pengajuan PPX yang sudah disetujui terlebih dahulu!', 'warning');
+                return false;
+            }
+        }
+
+        const fileInput = document.getElementById('kasFileInput');
+        if ((!fileInput || !fileInput.files || fileInput.files.length === 0) && !kasHasExistingBukti) {
+            e.preventDefault();
+            showAlert('Bukti nota / kwitansi wajib diunggah untuk transaksi BKM!', 'warning');
+            return false;
+        }
+        return true;
+    }
+
+    const totalTransaksi = calcKasTotal();
+    const oldNominal = parseInt(document.getElementById('kasOldNominal').value, 10) || 0;
+    const oldStatus  = document.getElementById('kasOldStatus').value || '';
+    const oldItemId  = document.getElementById('kasOldItemId').value || '0';
+    const deductOld  = (oldStatus === 'Disetujui' || oldStatus === 'Menunggu Approval') ? oldNominal : 0;
+
+    // Hitung akumulasi input per item rincian & cek baris Non-Budget
+    const inputByItem = {};
+    let hasNonBudgetRow = false;
+    let nonBudgetMissingCat = false;
+    let nonBudgetTotalNom = 0;
+    document.querySelectorAll('#tbodyKasRincian tr').forEach(tr => {
+        const sel = tr.querySelector('.select-akun');
+        const nbSel = tr.querySelector('.select-nb-cat');
+        const inp = tr.querySelector('.rupiah-kas');
+        if (!sel || !inp) return;
+        const detId = String(sel.value || '');
+        const rawAmt = parseInt((inp.value || '').replace(/[^0-9]/g, ''), 10) || 0;
+        if (detId === 'NON_BUDGET') {
+            hasNonBudgetRow = true;
+            if (!nbSel || !nbSel.value) nonBudgetMissingCat = true;
+            nonBudgetTotalNom += rawAmt;
+        } else if (detId && rawAmt > 0) {
+            inputByItem[detId] = (inputByItem[detId] || 0) + rawAmt;
+        }
+    });
+
+    if (nonBudgetMissingCat) {
+        e.preventDefault();
+        showAlert('Silakan pilih Kategori Biaya Non-Budget untuk pengeluaran di luar anggaran!', 'warning');
+        return false;
+    }
+
+    const overItems = [];
+    for (const [detId, addNom] of Object.entries(inputByItem)) {
+        const it = budgetItems.find(b => String(b.id) === detId);
+        if (!it || it.total <= 0) continue;
+        let usedBase = (it.terpakai || 0) + (it.pending || 0);
+        if (deductOld > 0 && detId === String(oldItemId)) {
+            usedBase = Math.max(0, usedBase - deductOld);
+        }
+        const proyeksiItem = usedBase + addNom;
+        if (proyeksiItem > it.total) {
+            overItems.push({
+                rincian: it.rincian,
+                alokasi: it.total,
+                sudahDanPending: usedBase,
+                inputBaru: addNom,
+                proyeksi: proyeksiItem,
+                kelebihan: proyeksiItem - it.total
+            });
+        }
+    }
+
+    const totalUsedBase = Math.max(0, (NET_APPROVED_BUDGET_NOW + TOTAL_PENDING_BKK_NOW) - deductOld);
+    const proyeksiTotal = totalUsedBase + totalTransaksi;
+    const isTotalOver   = (TOTAL_ALOKASI_BUDGET_NOW > 0 && proyeksiTotal > TOTAL_ALOKASI_BUDGET_NOW);
+
+    if (hasNonBudgetRow || overItems.length > 0 || isTotalOver) {
+        e.preventDefault();
+        const details = [];
+        if (hasNonBudgetRow) {
+            details.push(
+                '&bull; <strong>Pengeluaran Di Luar Anggaran (Non-Budget)</strong>: Nominal <strong>Rp ' + formatRupiah(nonBudgetTotalNom) + '</strong> ' +
+                '<span class="badge badge-warning text-dark ml-1">Perlu Approval Asmen</span>'
+            );
+        }
+        overItems.forEach(ov => {
+            details.push(
+                '&bull; <strong>' + escHtmlKas(ov.rincian) + '</strong>: Alokasi Rp ' + formatRupiah(ov.alokasi) +
+                ', proyeksi terpakai menjadi <strong>Rp ' + formatRupiah(ov.proyeksi) + '</strong> ' +
+                '<span class="text-danger font-weight-bold">(lebih Rp ' + formatRupiah(ov.kelebihan) + ')</span>'
+            );
+        });
+        if (isTotalOver) {
+            const lebihTot = proyeksiTotal - TOTAL_ALOKASI_BUDGET_NOW;
+            details.push(
+                '&bull; <strong>Total Anggaran Bulanan</strong>: Alokasi Rp ' + formatRupiah(TOTAL_ALOKASI_BUDGET_NOW) +
+                ', proyeksi total menjadi <strong>Rp ' + formatRupiah(proyeksiTotal) + '</strong> ' +
+                '<span class="text-danger font-weight-bold">(lebih Rp ' + formatRupiah(lebihTot) + ')</span>'
+            );
+        }
+
+        const warnTitle = (overItems.length > 0 || isTotalOver) ? 'Peringatan Over Budget' : 'Konfirmasi Non-Budget';
+        const msgHtml =
+            '<div class="mb-2">Konfirmasi sebelum menyimpan transaksi kas keluar:</div>' +
+            '<div class="small p-2 rounded mb-2" style="background:#fef2f2; border:1px solid #fecaca;">' + details.join('<br>') + '</div>' +
+            '<div class="small text-muted mb-2">Transaksi di luar anggaran / over budget akan memerlukan persetujuan Asmen Finance.</div>' +
+            '<strong>Tetap lanjutkan simpan transaksi?</strong>';
+
+        showConfirm(
+            warnTitle,
+            msgHtml,
+            function() {
+                $form.attr('data-confirmed', '1');
+                HTMLFormElement.prototype.submit.call($form.get(0));
+            },
+            null,
+            'confirm'
+        );
+        return false;
+    }
+
+    return true;
+});
 
 function handleKasFiles(input) {
     const prev = document.getElementById('kasFilePreview');
@@ -1247,10 +1958,27 @@ function editKasTransaction(data) {
     document.getElementById('tbodyKasRincian').innerHTML = '';
 
     const isBkm = (data.jenis_transaksi === 'BKM');
-    switchKasTab(isBkm ? 'BKM' : 'BKK');
+    switchKasTab(isBkm ? 'BKM' : 'BKK', true);
+
+    let katVal = data.bkm_kategori || data.dibayar_kepada || '';
+    if (katVal === 'Anggaran Besar') katVal = 'Anggaran Kas Besar';
+    if (katVal === 'Anggaran GA') katVal = 'Anggaran Kas Kecil GA';
+    if (isBkm) {
+        const selDib = document.getElementById('kasDibayarSelect');
+        if (selDib) selDib.value = katVal;
+    }
 
     const nom = isBkm ? parseInt(data.uang_kembali || 0) : parseInt(data.nominal_realisasi || 0);
-    addKasRow(data.id_detail_budget, data.catatan, nom);
+    const editDetId = isBkm
+        ? katVal
+        : ((parseInt(data.id_detail_budget, 10) === 0) ? 'NON_BUDGET' : data.id_detail_budget);
+    addKasRow(editDetId, data.catatan, nom, data.id_category_non_budget || '', data.no_ppx_ref || '');
+    // Hanya BKK yang memotong anggaran, jadi hanya nominal BKK lama yang perlu dikeluarkan dari proyeksi saat dihitung ulang
+    document.getElementById('kasSubmitAction').value = 'submit';
+    document.getElementById('kasOldNominal').value = isBkm ? '0' : nom;
+    document.getElementById('kasOldStatus').value = isBkm ? '' : (data.status || '');
+    document.getElementById('kasOldItemId').value = isBkm ? '0' : (data.id_detail_budget || '0');
+    kasHasExistingBukti = !!(data.bukti_files && String(data.bukti_files).trim() !== '');
 
     // Bukti lama
     const prev = document.getElementById('kasFilePreview');

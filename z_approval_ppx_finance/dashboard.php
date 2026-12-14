@@ -212,7 +212,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                         <div class="col-md-12">
                             <h3 class="page-title mb-2">Dashboard Approval Pengajuan PPX (Finance)</h3>
                             <ul class="breadcrumb mb-2">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item active">Approval Pengajuan PPX (Finance)</li>
                             </ul>
                             
@@ -791,7 +791,7 @@ unset($_SESSION['success'], $_SESSION['error']);
     </script>
 
     <script>
-        // Verifikasi realisasi opsional (status Realisasi → Selesai)
+        // Verifikasi realisasi opsional (status Realisasi â†’ Selesai)
         function verifikasiRealisasi(no_ppx) {
             showConfirm('Verifikasi Realisasi PPX: ' + no_ppx + '\n\nStatus akan berubah menjadi "Selesai".\nIni adalah verifikasi opsional.\n\nLanjutkan?', function() {
                 var fd = new FormData();

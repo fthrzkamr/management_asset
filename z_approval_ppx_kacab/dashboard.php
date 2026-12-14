@@ -48,10 +48,20 @@ if (empty($user_cabang_id) || empty($user_cabang_nama)) {
     exit();
 }
 
-// Query untuk mendapatkan PPX dengan status='Kacab' atau 'Selesai'
-// Filter: divisi Finance AP (9), cabang sesuai user (menggunakan nama_cabang)
+// Filter dinamis mengikuti ppx_approval_routing (default divisi 9) + cabang sesuai user
+$divisiKacabArr = [9];
+$q_rute_kacab = mysqli_query($conn, "SELECT DISTINCT divisi_id FROM ppx_approval_routing WHERE (initial_status = 'Kacab' OR final_status = 'Kacab') AND is_active = 1");
+if ($q_rute_kacab && mysqli_num_rows($q_rute_kacab) > 0) {
+    while ($rk = mysqli_fetch_assoc($q_rute_kacab)) {
+        $did = (int)$rk['divisi_id'];
+        if ($did > 0 && !in_array($did, $divisiKacabArr, true)) {
+            $divisiKacabArr[] = $did;
+        }
+    }
+}
+$in_divisi_kacab = implode(',', $divisiKacabArr);
 $whereClause = "WHERE pr.status IN ('Kacab', 'Selesai') 
-                AND pr.divisi = 9 
+                AND pr.divisi IN ($in_divisi_kacab) 
                 AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'";
 
 $query = "SELECT 
@@ -91,7 +101,7 @@ $stats_query = "SELECT
     COUNT(CASE WHEN status = 'Kacab' THEN 1 END) as pending_kacab,
     COUNT(CASE WHEN status = 'Selesai' THEN 1 END) as approved
 FROM ppx_request pr 
-WHERE pr.divisi = 9 AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'";
+WHERE pr.divisi IN ($in_divisi_kacab) AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'";
 
 $stats_result = mysqli_query($conn, $stats_query);
 $stats = mysqli_fetch_assoc($stats_result);

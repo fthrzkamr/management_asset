@@ -210,7 +210,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                         <div class="col-md-12">
                             <h3 class="page-title mb-2">Dashboard Pengajuan PPX</h3>
                             <ul class="breadcrumb mb-2">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item active">Pengajuan PPX</li>
                             </ul>
                             

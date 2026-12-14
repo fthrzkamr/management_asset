@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
 require_once __DIR__ . '/../dist/config/acc_helper.php';
+require_once __DIR__ . '/../dist/config/ppx_helper.php';
 
 init_acc_fase3_db($conn);
 
@@ -73,29 +74,24 @@ try {
             $is_bkm = (($rd['jenis_transaksi'] ?? 'BKK') === 'BKM');
             if ($is_bkm) {
                 // Pembatalan BKM: saldo kembali berkurang
-                mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                    SET total_used = total_used + $nominal,
-                        total_remaining = GREATEST(0, total_remaining - $nominal)
-                    WHERE id_budget = $b_id");
+                mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = total_used + $nominal WHERE id_budget = $b_id");
                 if ($id_cat > 0) {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                         SET used_amount = used_amount + $nominal,
                             remaining = GREATEST(0, remaining - $nominal)
                         WHERE id_budget = $b_id AND id_category = $id_cat");
                 }
             } else {
                 // Pembatalan BKK: saldo kembali bertambah
-                mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                    SET total_used = GREATEST(0, total_used - $nominal),
-                        total_remaining = total_remaining + $nominal
-                    WHERE id_budget = $b_id");
+                mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = GREATEST(0, total_used - $nominal) WHERE id_budget = $b_id");
                 if ($id_cat > 0) {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                         SET used_amount = GREATEST(0, used_amount - $nominal),
                             remaining = remaining + $nominal
                         WHERE id_budget = $b_id AND id_category = $id_cat");
                 }
             }
+            recalc_budget_remaining($conn, $b_id);
         }
 
         // Reversal jurnal otomatis yang sudah terlanjur diposting (kalau transaksi ini sebelumnya sudah auto-approved/disetujui)
@@ -176,31 +172,26 @@ try {
             $is_bkm = (($rd['jenis_transaksi'] ?? 'BKK') === 'BKM');
             if ($is_bkm) {
                 // Kas Masuk / Pengembalian: kurangi used, tambah sisa
-                mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                    SET total_used = GREATEST(0, total_used - $nominal),
-                        total_remaining = total_remaining + $nominal
-                    WHERE id_budget = $b_id");
+                mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = GREATEST(0, total_used - $nominal) WHERE id_budget = $b_id");
 
                 if ($id_cat > 0) {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                         SET used_amount = GREATEST(0, used_amount - $nominal),
                             remaining = remaining + $nominal
                         WHERE id_budget = $b_id AND id_category = $id_cat");
                 }
             } else {
                 // Kas Keluar (BKK): tambah used, kurangi sisa
-                mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                    SET total_used = total_used + $nominal,
-                        total_remaining = GREATEST(0, total_remaining - $nominal)
-                    WHERE id_budget = $b_id");
+                mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = total_used + $nominal WHERE id_budget = $b_id");
 
                 if ($id_cat > 0) {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                         SET used_amount = used_amount + $nominal,
                             remaining = GREATEST(0, remaining - $nominal)
                         WHERE id_budget = $b_id AND id_category = $id_cat");
                 }
             }
+            recalc_budget_remaining($conn, $b_id);
 
             // Auto-Journaling Fase 3 jika Disetujui
             if (($rd['jenis_transaksi'] ?? 'BKK') === 'BKM') {
@@ -223,7 +214,7 @@ try {
         $chk_all = mysqli_query($conn, "SELECT rd.*, mbd.id_category 
                                         FROM ppx_realisasi_detail2 rd
                                         LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
-                                        WHERE rd.id_budget = $id_budget AND rd.status = 'Menunggu Approval'");
+                                        WHERE rd.id_budget = $id_budget AND rd.status = 'Menunggu Approval' AND COALESCE(rd.delete_status, 'None') <> 'Approved'");
         $cnt = 0;
         while ($rd = mysqli_fetch_assoc($chk_all)) {
             $rd_id = (int)$rd['id_real_detail'];
@@ -241,30 +232,25 @@ try {
             $is_bkm = (($rd['jenis_transaksi'] ?? 'BKK') === 'BKM');
             if ($nominal > 0) {
                 if ($is_bkm) {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                        SET total_used = GREATEST(0, total_used - $nominal),
-                            total_remaining = total_remaining + $nominal
-                        WHERE id_budget = $id_budget");
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = GREATEST(0, total_used - $nominal) WHERE id_budget = $id_budget");
 
                     if ($id_cat > 0) {
-                        mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                        mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                             SET used_amount = GREATEST(0, used_amount - $nominal),
                                 remaining = remaining + $nominal
                             WHERE id_budget = $id_budget AND id_category = $id_cat");
                     }
                 } else {
-                    mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                        SET total_used = total_used + $nominal,
-                            total_remaining = GREATEST(0, total_remaining - $nominal)
-                        WHERE id_budget = $id_budget");
+                    mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = total_used + $nominal WHERE id_budget = $id_budget");
 
                     if ($id_cat > 0) {
-                        mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                        mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                             SET used_amount = used_amount + $nominal,
                                 remaining = GREATEST(0, remaining - $nominal)
                             WHERE id_budget = $id_budget AND id_category = $id_cat");
                     }
                 }
+                recalc_budget_remaining($conn, $id_budget);
 
                 // Auto-Journaling Fase 3 jika Disetujui
                 if ($is_bkm) {
@@ -294,7 +280,8 @@ try {
                                             FROM ppx_realisasi_detail2 rd
                                             LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
                                             WHERE (rd.id_realisasi = $id_realisasi OR rd.id_budget = $b_id)
-                                              AND rd.status = 'Menunggu Approval'");
+                                              AND rd.status = 'Menunggu Approval'
+                                              AND COALESCE(rd.delete_status, 'None') <> 'Approved'");
             while ($rd = mysqli_fetch_assoc($q_items)) {
                 $rd_id = (int)$rd['id_real_detail'];
                 $nominal = (float)$rd['nominal_realisasi'];
@@ -311,30 +298,25 @@ try {
                 if ($action === 'Disetujui' && $nominal > 0) {
                     $is_bkm = (($rd['jenis_transaksi'] ?? 'BKK') === 'BKM');
                     if ($is_bkm) {
-                        mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                            SET total_used = GREATEST(0, total_used - $nominal),
-                                total_remaining = total_remaining + $nominal
-                            WHERE id_budget = $b_id");
+                        mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = GREATEST(0, total_used - $nominal) WHERE id_budget = $b_id");
 
                         if ($id_cat > 0) {
-                            mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                            mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                                 SET used_amount = GREATEST(0, used_amount - $nominal),
                                     remaining = remaining + $nominal
                                 WHERE id_budget = $b_id AND id_category = $id_cat");
                         }
                     } else {
-                        mysqli_query($conn, "UPDATE ppx_monthly_budget 
-                            SET total_used = total_used + $nominal,
-                                total_remaining = GREATEST(0, total_remaining - $nominal)
-                            WHERE id_budget = $b_id");
+                        mysqli_query($conn, "UPDATE ppx_monthly_budget SET total_used = total_used + $nominal WHERE id_budget = $b_id");
 
                         if ($id_cat > 0) {
-                            mysqli_query($conn, "UPDATE ppx_monthly_budget_item 
+                            mysqli_query($conn, "UPDATE ppx_monthly_budget_item
                                 SET used_amount = used_amount + $nominal,
                                     remaining = GREATEST(0, remaining - $nominal)
                                 WHERE id_budget = $b_id AND id_category = $id_cat");
                         }
                     }
+                    recalc_budget_remaining($conn, $b_id);
                 }
             }
 
@@ -359,13 +341,13 @@ try {
 function syncMonthlyHeader($conn, $id_budget) {
     $q_sum = mysqli_query($conn, "SELECT 
         SUM(CASE 
-            WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' THEN -nominal_realisasi 
-            WHEN status = 'Disetujui' THEN nominal_realisasi 
+            WHEN status = 'Disetujui' AND jenis_transaksi = 'BKM' AND (bkm_kategori IS NULL OR bkm_kategori = '') THEN -(CASE WHEN uang_kembali > 0 THEN uang_kembali ELSE nominal_realisasi END) 
+            WHEN status = 'Disetujui' AND jenis_transaksi = 'BKK' THEN nominal_realisasi 
             ELSE 0 
         END) as total_approved,
         COUNT(CASE WHEN status = 'Menunggu Approval' THEN 1 END) as pending_cnt,
         COUNT(CASE WHEN status = 'Ditolak' THEN 1 END) as rejected_cnt
-    FROM ppx_realisasi_detail2 WHERE id_budget = $id_budget");
+    FROM ppx_realisasi_detail2 WHERE id_budget = $id_budget AND (delete_status IS NULL OR delete_status != 'Approved')");
     $data = mysqli_fetch_assoc($q_sum);
     $tot_app = max(0, (float)($data['total_approved'] ?? 0));
     $pend_cnt = (int)($data['pending_cnt'] ?? 0);

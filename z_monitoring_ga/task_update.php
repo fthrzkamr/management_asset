@@ -2,12 +2,12 @@
 include '../dist/config/config.php';
 include '../dist/config/auth_helper.php';
 require_once '../dist/config/image_helper.php';
+require_once '../dist/config/flash_helper.php';
 date_default_timezone_set('Asia/Jakarta');
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) {
-    echo "<script>alert('Session expired. Silakan login kembali.'); window.location.href='../login.php';</script>";
-    exit;
+    flashModalPage("Session expired. Silakan login kembali.", 'warning', '../login.php');
 }
 $auth->requirePermission('monitoring_ga', 'update');
 
@@ -47,20 +47,17 @@ $STATUS_LIST = ['Belum Dikerjakan', 'Sedang Dikerjakan', 'Sudah Dikerjakan'];
 $status = in_array($_POST['status'] ?? '', $STATUS_LIST) ? $_POST['status'] : $task['status'];
 $deskripsi = trim($_POST['deskripsi_pekerjaan'] ?? '');
 if ($deskripsi === '') {
-    echo "<script>alert('Keterangan pekerjaan wajib diisi.'); history.back();</script>";
-    exit;
+    flashModalPage("Keterangan pekerjaan wajib diisi.", 'error', 'back');
 }
 $tanggal_mulai = !empty($_POST['tanggal_mulai']) ? $_POST['tanggal_mulai'] : $task['tanggal_mulai'];
 $tanggal_selesai = trim($_POST['tanggal_selesai'] ?? '');
 if ($tanggal_selesai === '') {
-    echo "<script>alert('Tanggal selesai wajib diisi.'); history.back();</script>";
-    exit;
+    flashModalPage("Tanggal selesai wajib diisi.", 'error', 'back');
 }
 $dtMulai   = DateTime::createFromFormat('Y-m-d', $tanggal_mulai);
 $dtSelesai = DateTime::createFromFormat('Y-m-d', $tanggal_selesai);
 if (!$dtMulai || !$dtSelesai || $dtSelesai < $dtMulai) {
-    echo "<script>alert('Tanggal selesai tidak boleh sebelum tanggal mulai.'); history.back();</script>";
-    exit;
+    flashModalPage("Tanggal selesai tidak boleh sebelum tanggal mulai.", 'error', 'back');
 }
 $keterangan = trim($_POST['keterangan'] ?? '');
 
@@ -70,9 +67,7 @@ if (isset($_FILES['lampiran']) && $_FILES['lampiran']['error'] == UPLOAD_ERR_OK 
     if ($uploadResult['success']) {
         $lampiran = $uploadResult['filename'];
     } else {
-        $errMsg = addslashes($uploadResult['error'] ?: 'Gagal upload lampiran.');
-        echo "<script>alert('{$errMsg}'); history.back();</script>";
-        exit;
+        flashModalPage($uploadResult['error'] ?: 'Gagal upload lampiran.', 'error', 'back');
     }
 }
 

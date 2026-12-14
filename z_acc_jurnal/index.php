@@ -8,7 +8,7 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('master_budget', 'read');
+$auth->requirePermission('acc_jurnal', 'read');
 
 init_acc_fase3_db($conn);
 
@@ -79,7 +79,7 @@ if (!empty($jurnal_ids)) {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Jurnal Umum & Otomatis – Accounting PT DFM</title>
+    <title>Jurnal Umum & Otomatis â€“ Accounting PT DFM</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
     <?php
     $layout_dir = realpath(__DIR__ . '/../layouts');
@@ -112,7 +112,7 @@ if (!empty($jurnal_ids)) {
                             <i class="fas fa-book-open text-primary mr-2"></i> Jurnal Umum & Jurnal Otomatis
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item active">Akuntansi</li>
                             <li class="breadcrumb-item active">Jurnal Umum</li>
                         </ul>
@@ -287,10 +287,10 @@ if (!empty($jurnal_ids)) {
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-right font-weight-bold text-dark">
-                                        <?= !$is_kredit ? number_format((float)$ln['nominal'], 0, ',', '.') : '–' ?>
+                                        <?= !$is_kredit ? number_format((float)$ln['nominal'], 0, ',', '.') : 'â€“' ?>
                                     </td>
                                     <td class="text-right font-weight-bold text-dark">
-                                        <?= $is_kredit ? number_format((float)$ln['nominal'], 0, ',', '.') : '–' ?>
+                                        <?= $is_kredit ? number_format((float)$ln['nominal'], 0, ',', '.') : 'â€“' ?>
                                     </td>
                                 </tr>
                                 <?php endforeach; ?>

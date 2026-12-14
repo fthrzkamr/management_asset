@@ -29,7 +29,7 @@ if (!$auth->isLoggedIn()) {
     exit();
 }
 
-// Cek permission — minimal harus punya salah satu approval permission
+// Cek permission â€” minimal harus punya salah satu approval permission
 if (!$auth->canApprove()) { $auth->requirePermission('approval_ppx_leader', 'approve'); }
 
 // ========== DYNAMIC ROUTING: Bangun WHERE clause dari ppx_approval_routing ==========
@@ -53,7 +53,7 @@ if ($auth->isSuperAdmin()) {
         while ($route = mysqli_fetch_assoc($routing_result)) {
             $approver_role = $route['approver_role'];
 
-            // Mapping: approver_role di DB → permission module key
+            // Mapping: approver_role di DB â†’ permission module key
             $perm_key = $ROLE_TO_PERMISSION_MAP[$approver_role] ?? null;
 
             // Jika tidak ada mapping, coba fallback: approval_ppx_{role}
@@ -78,7 +78,7 @@ if ($auth->isSuperAdmin()) {
     }
 
     // Fallback: cek juga berdasarkan STATUS_TO_PERMISSION_MAP
-    // Jika user punya permission approval_ppx_finance → lihat semua PPX berstatus Finance
+    // Jika user punya permission approval_ppx_finance â†’ lihat semua PPX berstatus Finance
     foreach ($STATUS_TO_PERMISSION_MAP as $status_name => $perm_module) {
         if ($auth->hasPermission($perm_module, 'approve')) {
             $status_esc = mysqli_real_escape_string($conn, $status_name);
@@ -96,7 +96,7 @@ if ($auth->isSuperAdmin()) {
         $conditions = array_unique($conditions);
         $whereClause = "WHERE (" . implode(" OR ", $conditions) . ")";
     } else {
-        // User tidak punya approval permission apapun → tidak lihat apa-apa
+        // User tidak punya approval permission apapun â†’ tidak lihat apa-apa
         $whereClause = "WHERE 1=0";
     }
 }
@@ -236,7 +236,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                         <div class="col-md-12">
                             <h3 class="page-title mb-2">Dashboard Approval Pengajuan PPX (Kacap/Manager)</h3>
                             <ul class="breadcrumb mb-2">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item active">Approval Pengajuan PPX (Kacap/Manager)</li>
                             </ul>
                             
@@ -479,7 +479,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                                     // Cek berdasarkan divisi dan departemen
                                                                     $next_approver = '';
 
-                                                                    // Divisi Gudang, Sales, Bisnis, Kurir → Manager Operasional
+                                                                    // Divisi Gudang, Sales, Bisnis, Kurir â†’ Manager Operasional
                                                                     if (
                                                                         strpos($divisi_lowercase, 'gudang') !== false ||
                                                                         strpos($divisi_lowercase, 'sales') !== false ||
@@ -496,7 +496,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                                             $can_approve = true;
                                                                         }
                                                                     }
-                                                                    // Divisi IT, GA, HR → HR
+                                                                    // Divisi IT, GA, HR â†’ HR
                                                                     elseif (
                                                                         strpos($divisi_lowercase, 'it') !== false ||
                                                                         strpos($divisi_lowercase, 'ga') !== false ||
@@ -511,7 +511,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                                             $can_approve = true;
                                                                         }
                                                                     }
-                                                                    // Divisi Finance AP, AR, Tax → Finance
+                                                                    // Divisi Finance AP, AR, Tax â†’ Finance
                                                                     elseif (
                                                                         strpos($divisi_lowercase, 'finance') !== false ||
                                                                         strpos($divisi_lowercase, 'keuangan') !== false ||

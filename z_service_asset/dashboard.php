@@ -121,7 +121,7 @@ if (isset($_GET['error'])) {
                             <h3 class="page-title mb-2">Dashboard Service Asset</h3>
                             <ul class="breadcrumb mb-2">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item active">Service Asset</li>
                             </ul>

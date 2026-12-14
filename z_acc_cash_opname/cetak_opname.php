@@ -3,16 +3,21 @@ require_once __DIR__ . '/../dist/config/config.php';
 require_once __DIR__ . '/../dist/config/auth_helper.php';
 require_once __DIR__ . '/../dist/config/acc_helper.php';
 require_once __DIR__ . '/../dist/config/ppx_helper.php';
+require_once __DIR__ . '/scope_helper.php';
 
 $auth = new AuthHelper($conn);
 if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('realisasi_ppx', 'read');
+$auth->requirePermission('acc_cash_opname', 'read');
 
 init_acc_fase3_db($conn);
 init_ppx_fase2_db($conn);
+
+$user_id    = (int)$_SESSION['id_user'];
+$has_global = cash_opname_has_global_access($auth);
+$user_cab   = cash_opname_get_user_cabang_ppx($conn, $user_id);
 
 $id_opname = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id_opname <= 0) {
@@ -22,10 +27,12 @@ if ($id_opname <= 0) {
 $q = mysqli_query($conn, "
     SELECT co.*, pmc.nama_cabang, pmc.kode_cabang, pmc.alamat,
            kc.kode_akun AS kode_kas, kc.nama_akun AS nama_kas,
+           mu.no_upload AS mutasi_no_upload,
            u1.nama_user AS pembuat, u2.nama_user AS approver
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
     LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
+    LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     WHERE co.id_opname = $id_opname
@@ -36,6 +43,13 @@ if (!$q || mysqli_num_rows($q) === 0) {
     die("Laporan Cash Opname tidak ditemukan.");
 }
 $op = mysqli_fetch_assoc($q);
+if (!$has_global) {
+    $allowed = ((int)$op['created_by'] === $user_id)
+        || ($user_cab !== null && (int)$op['id_cabang_ppx'] === (int)$user_cab['id_cabang_ppx']);
+    if (!$allowed) {
+        die("Akses ditolak untuk mencetak Cash Opname cabang lain.");
+    }
+}
 $pecahan = json_decode($op['rincian_pecahan_json'] ?? '[]', true) ?: [];
 $sel = (float)$op['selisih'];
 
@@ -135,7 +149,7 @@ $tgl_indo = date('d', $tgl_obj) . ' ' . $bulan_names[(int)date('m', $tgl_obj)] .
         <tr>
             <td class="meta-label">Akun Kas Diperiksa</td>
             <td>:</td>
-            <td><?= htmlspecialchars($op['nama_kas'] ?: 'Kas Operasional Cabang') ?> (<?= htmlspecialchars($op['kode_kas'] ?: '1101') ?>)</td>
+            <td><?= htmlspecialchars($op['nama_kas'] ?: 'Kas Operasional Cabang') ?> (<?= htmlspecialchars($op['kode_kas'] ?: '1101') ?>)<?php if (!empty($op['mutasi_no_upload'])): ?> <small>[Ref: <?= htmlspecialchars($op['mutasi_no_upload']) ?>]</small><?php endif; ?></td>
             <td class="meta-label">Petugas Pemeriksa</td>
             <td>:</td>
             <td><?= htmlspecialchars($op['petugas_opname']) ?></td>

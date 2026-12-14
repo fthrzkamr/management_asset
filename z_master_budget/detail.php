@@ -68,11 +68,6 @@ $usage_percentage = $master['amount_in'] > 0 ? ($master['amount_out'] / $master[
                     <a href="dashboard.php" class="btn btn-secondary">
                         <i class="fas fa-arrow-left"></i> Kembali
                     </a>
-                    <?php if ($auth->hasPermission('master_budget', 'create')): ?>
-                    <button class="btn btn-success" data-toggle="modal" data-target="#topupModal">
-                        <i class="fas fa-plus-circle"></i> Top-Up
-                    </button>
-                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -209,43 +204,6 @@ $usage_percentage = $master['amount_in'] > 0 ? ($master['amount_out'] / $master[
         </div>
     </div>
 </div>
-    
-    <!-- Modal: Top-Up -->
-    <div class="modal fade" id="topupModal" tabindex="-1">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <form action="master_topup.php" method="POST">
-                    <input type="hidden" name="master_id" value="<?= htmlspecialchars($master_id) ?>">
-                    <div class="modal-header bg-success text-white">
-                        <h5 class="modal-title"><i class="fas fa-money-bill-wave"></i> Top-Up Dana</h5>
-                        <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="alert alert-info">
-                            <strong>Master ID:</strong> <?= htmlspecialchars($master_id) ?><br>
-                            <strong>Saldo Saat Ini:</strong> Rp <?= number_format($master['balance'], 0, ',', '.') ?>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Jumlah Top-Up <span class="text-danger">*</span></label>
-                            <input type="number" name="amount" class="form-control" required min="0" step="0.01">
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Catatan</label>
-                            <textarea name="note" class="form-control" rows="2"></textarea>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
-                        <button type="submit" class="btn btn-success">
-                            <i class="fas fa-check"></i> Top-Up
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
     
 <!-- DataTables -->
 <script src="https://cdn.datatables.net/1.11.5/js/jquery.dataTables.min.js"></script>

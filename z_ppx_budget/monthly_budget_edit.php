@@ -316,8 +316,8 @@ $period_display = date('F Y', strtotime($budget['period_year'] . '-' . $budget['
                                                                         <option value="dll" <?= $item['satuan'] == 'dll' ? 'selected' : '' ?>>dll</option>
                                                                     </select>
                                                                 </td>
-                                                                    <td><input type="number" name="items[<?= $itemIndex ?>][jumlah_hari]" class="form-control form-control-sm" placeholder="0" value="<?= $item['jumlah_hari'] ?>" min="0"></td>
-                                                                    <td><input type="number" name="items[<?= $itemIndex ?>][jumlah_minggu]" class="form-control form-control-sm" placeholder="0" value="<?= $item['jumlah_minggu'] ?>" min="0"></td>
+                                                                    <td><input type="number" name="items[<?= $itemIndex ?>][jumlah_hari]" class="form-control form-control-sm item-hari" placeholder="0" value="<?= $item['jumlah_hari'] ?>" min="0"></td>
+                                                                    <td><input type="number" name="items[<?= $itemIndex ?>][jumlah_minggu]" class="form-control form-control-sm item-minggu" placeholder="0" value="<?= $item['jumlah_minggu'] ?>" min="0"></td>
                                                                     <td><input type="text" name="items[<?= $itemIndex ?>][harga]" class="form-control form-control-sm item-price" value="<?= number_format($item['harga_satuan'], 0, ',', '.') ?>" placeholder="0"></td>
                                                                     <td><input type="text" name="items[<?= $itemIndex ?>][total]" class="form-control form-control-sm item-total" value="<?= number_format($itemTotal, 0, ',', '.') ?>" placeholder="0"></td>
                                                                 <td><button type="button" class="btn btn-sm btn-danger remove-item-btn">&times;</button></td>
@@ -481,8 +481,8 @@ $(document).ready(function() {
                         <option value="dll">dll</option>
                     </select>
                 </td>
-                <td><input type="number" name="items[${itemIndex}][jumlah_hari]" class="form-control form-control-sm" placeholder="0" min="0"></td>
-                <td><input type="number" name="items[${itemIndex}][jumlah_minggu]" class="form-control form-control-sm" placeholder="0" min="0"></td>
+                <td><input type="number" name="items[${itemIndex}][jumlah_hari]" class="form-control form-control-sm item-hari" placeholder="0" min="0"></td>
+                <td><input type="number" name="items[${itemIndex}][jumlah_minggu]" class="form-control form-control-sm item-minggu" placeholder="0" min="0"></td>
                 <td><input type="text" name="items[${itemIndex}][harga]" class="form-control form-control-sm item-price" value="" placeholder="0"></td>
                 <td><input type="text" name="items[${itemIndex}][total]" class="form-control form-control-sm item-total" value="" placeholder="0"></td>
                 <td><button type="button" class="btn btn-sm btn-danger remove-item-btn">&times;</button></td>
@@ -535,7 +535,11 @@ $(document).ready(function() {
         $('.item-qty').off('change input').on('change input', function() {
             updateItemTotal($(this).closest('tr'));
         });
-        
+
+        $('.item-hari, .item-minggu').off('change input').on('change input', function() {
+            updateItemTotal($(this).closest('tr'));
+        });
+
         $('.remove-item-btn').off('click').on('click', function() {
             const $tbody = $(this).closest('tbody');
             $(this).closest('tr').remove();
@@ -567,7 +571,11 @@ $(document).ready(function() {
     function updateItemTotal($row) {
         const qty = parseInt($row.find('.item-qty').val()) || 0;
         const price = parseRupiah($row.find('.item-price').val()) || 0;
-        const total = qty * price;
+        const hariVal = $row.find('.item-hari').val();
+        const mingguVal = $row.find('.item-minggu').val();
+        const hari = hariVal === '' || hariVal === undefined ? 1 : (parseInt(hariVal) || 0);
+        const minggu = mingguVal === '' || mingguVal === undefined ? 1 : (parseInt(mingguVal) || 0);
+        const total = qty * hari * minggu * price;
         $row.find('.item-total').val(formatRupiah(total));
         
         const catId = $row.data('category-id');

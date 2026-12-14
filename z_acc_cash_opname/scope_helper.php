@@ -1,0 +1,136 @@
+<?php
+/**
+ * Helper scoping & integrasi Mutasi Upload untuk modul Cash Opname Mingguan.
+ * Sepenuhnya dikendalikan permission Administrator (tanpa hardcode user/role).
+ */
+
+function cash_opname_has_global_access(AuthHelper $auth): bool {
+    return $auth->isSuperAdmin()
+        || $auth->hasPermission('acc_cash_opname', 'approve')
+        || $auth->hasPermission('acc_mutasi_bank', 'read');
+}
+
+function cash_opname_get_user_cabang_ppx($conn, int $user_id): ?array {
+    if ($user_id <= 0) return null;
+    $sql = "
+        SELECT pmc.id_cabang_ppx, pmc.kode_cabang, pmc.nama_cabang
+        FROM user_dfm u
+        LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+        JOIN ppx_master_cabang pmc ON (pmc.id_cabang_asset = u.id_cabang OR pmc.nama_cabang = mc.nama_cabang)
+        WHERE u.id_user = $user_id AND pmc.status = 'Aktif'
+        LIMIT 1
+    ";
+    $q = mysqli_query($conn, $sql);
+    if ($q && $row = mysqli_fetch_assoc($q)) {
+        return $row;
+    }
+    return null;
+}
+
+function cash_opname_resolve_cabang_id(array $cabang_list, int $explicit_id, string $haystack = ''): int {
+    if ($explicit_id > 0) return $explicit_id;
+    if ($haystack !== '') {
+        foreach ($cabang_list as $cb) {
+            $nama = trim((string)($cb['nama_cabang'] ?? ''));
+            if ($nama !== '' && stripos($haystack, $nama) !== false) {
+                return (int)$cb['id_cabang_ppx'];
+            }
+        }
+    }
+    return 0;
+}
+
+function cash_opname_get_mutasi_uploads($conn, ?array $limit_cabang = null): array {
+    $where = ["1=1"];
+    if ($limit_cabang !== null) {
+        $cid = (int)$limit_cabang['id_cabang_ppx'];
+        $cname = mysqli_real_escape_string($conn, $limit_cabang['nama_cabang']);
+        $where[] = "(mu.id_cabang_ppx = $cid OR coa.id_cabang_ppx = $cid OR coa.nama_akun LIKE '%$cname%' OR mu.nama_kas_cabang LIKE '%$cname%' OR mu.peruntukan LIKE '%$cname%')";
+    }
+    $where_sql = implode(' AND ', $where);
+    $q = mysqli_query($conn, "
+        SELECT mu.id_upload, mu.no_upload, mu.id_coa, mu.id_cabang_ppx, mu.nama_kas_cabang,
+               mu.periode_awal, mu.periode_akhir, mu.nomor_rekening, mu.nama_bank, mu.cabang_bank,
+               mu.atas_nama, mu.peruntukan, mu.total_rows, mu.total_masuk, mu.total_keluar,
+               mu.saldo_akhir, mu.created_at,
+               coa.kode_akun, coa.nama_akun, coa.id_cabang_ppx AS coa_id_cabang_ppx
+        FROM acc_mutasi_upload mu
+        LEFT JOIN acc_coa coa ON mu.id_coa = coa.id_coa
+        WHERE $where_sql
+        ORDER BY mu.periode_akhir DESC, mu.created_at DESC, mu.id_upload DESC
+    ");
+    $list = [];
+    if ($q) {
+        while ($r = mysqli_fetch_assoc($q)) {
+            $list[] = $r;
+        }
+    }
+    return $list;
+}
+
+function cash_opname_resolve_mutasi_saldo($conn, int $id_upload, string $tanggal_opname = ''): ?array {
+    if ($id_upload <= 0) return null;
+    $q = mysqli_query($conn, "
+        SELECT mu.*, coa.kode_akun, coa.nama_akun, coa.id_cabang_ppx AS coa_id_cabang_ppx
+        FROM acc_mutasi_upload mu
+        LEFT JOIN acc_coa coa ON mu.id_coa = coa.id_coa
+        WHERE mu.id_upload = $id_upload
+        LIMIT 1
+    ");
+    if (!$q || mysqli_num_rows($q) === 0) return null;
+    $up = mysqli_fetch_assoc($q);
+
+    $resolved_cab = (int)($up['id_cabang_ppx'] ?: ($up['coa_id_cabang_ppx'] ?? 0));
+    if ($resolved_cab <= 0) {
+        $q_pmc = mysqli_query($conn, "SELECT id_cabang_ppx, nama_cabang FROM ppx_master_cabang WHERE status = 'Aktif'");
+        if ($q_pmc) {
+            $haystack = trim(($up['nama_akun'] ?? '') . ' ' . ($up['nama_kas_cabang'] ?? '') . ' ' . ($up['peruntukan'] ?? ''));
+            while ($pmc = mysqli_fetch_assoc($q_pmc)) {
+                if (stripos($haystack, $pmc['nama_cabang']) !== false) {
+                    $resolved_cab = (int)$pmc['id_cabang_ppx'];
+                    break;
+                }
+            }
+        }
+    }
+
+    $saldo_efektif = (float)$up['saldo_akhir'];
+    $keterangan_saldo = 'Saldo akhir mutasi (' . date('d/m/Y', strtotime($up['periode_awal'])) . ' - ' . date('d/m/Y', strtotime($up['periode_akhir'])) . ')';
+    $tanggal_posisi = $up['periode_akhir'];
+
+    if ($tanggal_opname !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_opname)) {
+        $tgl_esc = mysqli_real_escape_string($conn, $tanggal_opname);
+        $qd = mysqli_query($conn, "
+            SELECT tanggal, saldo_bank, no_urut
+            FROM acc_mutasi_upload_detail
+            WHERE id_upload = $id_upload AND tanggal IS NOT NULL AND tanggal <= '$tgl_esc'
+            ORDER BY tanggal DESC, no_urut DESC, id_detail DESC
+            LIMIT 1
+        ");
+        if ($qd && $det = mysqli_fetch_assoc($qd)) {
+            $saldo_efektif = (float)$det['saldo_bank'];
+            $tanggal_posisi = $det['tanggal'];
+            $keterangan_saldo = 'Saldo mutasi s/d tanggal ' . date('d/m/Y', strtotime($det['tanggal'])) . ' (Baris #' . (int)$det['no_urut'] . ')';
+        } elseif ($tanggal_opname < $up['periode_awal']) {
+            $keterangan_saldo = 'Tanggal opname sebelum periode mutasi — menggunakan saldo akhir mutasi (' . date('d/m/Y', strtotime($up['periode_akhir'])) . ')';
+        }
+    }
+
+    return [
+        'id_upload'        => (int)$up['id_upload'],
+        'no_upload'        => $up['no_upload'],
+        'id_coa'           => $up['id_coa'] ? (int)$up['id_coa'] : null,
+        'id_cabang_ppx'    => $resolved_cab,
+        'kode_akun'        => $up['kode_akun'] ?: '',
+        'nama_akun'        => $up['nama_akun'] ?: $up['nama_kas_cabang'],
+        'peruntukan'       => $up['peruntukan'] ?: '',
+        'nama_bank'        => $up['nama_bank'] ?: '',
+        'nomor_rekening'   => $up['nomor_rekening'] ?: '',
+        'periode_awal'     => $up['periode_awal'],
+        'periode_akhir'    => $up['periode_akhir'],
+        'saldo'            => $saldo_efektif,
+        'saldo_formatted'  => number_format($saldo_efektif, 0, ',', '.'),
+        'tanggal_posisi'   => $tanggal_posisi,
+        'keterangan_saldo' => $keterangan_saldo,
+    ];
+}

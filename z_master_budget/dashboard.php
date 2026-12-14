@@ -25,47 +25,33 @@ $auth->requirePermission('master_budget', 'read');
 // Initialize service
 $budgetService = new MasterBudgetService($conn);
 
-// Auto-migrate kolom review per-cabang (Fase 2 lanjutan - item 18 koreksi nominal pengajuan)
-$review_cols = [
-    'approved_allocation' => "ALTER TABLE ppx_monthly_budget ADD COLUMN approved_allocation DECIMAL(15,2) NULL AFTER total_allocation",
-    'review_decision'     => "ALTER TABLE ppx_monthly_budget ADD COLUMN review_decision ENUM('Sesuai','Dikoreksi') NULL AFTER approved_allocation",
-    'reviewed_by'         => "ALTER TABLE ppx_monthly_budget ADD COLUMN reviewed_by INT(11) NULL AFTER review_decision",
-    'reviewed_at'         => "ALTER TABLE ppx_monthly_budget ADD COLUMN reviewed_at DATETIME NULL AFTER reviewed_by",
-];
-foreach ($review_cols as $col => $alt_sql) {
-    $c_res = @mysqli_query($conn, "SHOW COLUMNS FROM ppx_monthly_budget LIKE '$col'");
-    if ($c_res && mysqli_num_rows($c_res) === 0) {
-        @mysqli_query($conn, $alt_sql);
-    }
-}
-
-// Periode yang mau direview (default: bulan depan, sesuai alur pengajuan)
-$rv_month = isset($_GET['rv_month']) ? (int)$_GET['rv_month'] : ((int)date('n') + 1);
-$rv_year  = isset($_GET['rv_year'])  ? (int)$_GET['rv_year']  : (int)date('Y');
-if ($rv_month > 12) { $rv_month = 1; $rv_year++; }
-if ($rv_month < 1)  { $rv_month = 12; $rv_year--; }
-
-// Daftar pengajuan per cabang untuk periode terpilih (untuk di-review Ya/Tidak)
-$review_items = [];
-$rv_q = mysqli_query($conn, "
-    SELECT pb.id_budget, pb.period_year, pb.period_month, pb.total_allocation, pb.approved_allocation,
-           pb.review_decision, pb.budget_name, pb.status, pb.tipe_anggaran,
-           u.nama_user AS pic, mc.nama_cabang
-    FROM ppx_monthly_budget pb
-    LEFT JOIN user_dfm u ON pb.created_by = u.id_user
-    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
-    WHERE pb.period_year = $rv_year AND pb.period_month = $rv_month
-      AND pb.status NOT IN ('Draft', 'Rejected', 'Closed')
-    ORDER BY mc.nama_cabang ASC, pb.id_budget ASC
-");
-if ($rv_q) {
-    while ($r = mysqli_fetch_assoc($rv_q)) {
-        $review_items[] = $r;
-    }
-}
-
 // Get all master budgets
 $masterBudgets = $budgetService->getAllMasterBudgets();
+
+$bulan_names_mb = [
+    1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+    5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+    9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember'
+];
+
+function formatMasterPeriodLabel(array $budget, array $bulanNames): string {
+    $m = (int)($budget['periode_bulan'] ?? 0);
+    $y = (int)($budget['periode_tahun'] ?? 0);
+    return ($m >= 1 && $m <= 12 && $y > 0) ? ($bulanNames[$m] . ' ' . $y) : '';
+}
+
+function formatMasterOptionLabel(array $budget, array $bulanNames, string $balancePrefix = 'Saldo Tersedia'): string {
+    $label  = $budget['master_id'];
+    $period = formatMasterPeriodLabel($budget, $bulanNames);
+    if ($period !== '') {
+        $label .= ' · ' . $period;
+    }
+    if (!empty($budget['kategori'])) {
+        $label .= ' [' . $budget['kategori'] . ']';
+    }
+    $label .= ' — ' . $balancePrefix . ': Rp ' . number_format((float)$budget['balance'], 0, ',', '.');
+    return $label;
+}
 
 // Get last month's remaining budget
 $last_budget_query = "SELECT 
@@ -80,22 +66,6 @@ LIMIT 1";
 $last_budget_result = mysqli_query($conn, $last_budget_query);
 $last_budget = mysqli_fetch_assoc($last_budget_result);
 $last_remaining = $last_budget ? floatval($last_budget['balance']) : 0;
-
-// Get pending monthly budget items (submitted but not allocated / master not assigned)
- $pending_items = [];
- $pg_sql = "SELECT pb.id_budget, pb.period_year, pb.period_month, pb.total_allocation, pb.approved_allocation, pb.review_decision, pb.budget_name, pb.budget_type,
-            u.nama_user as pic
-            FROM ppx_monthly_budget pb
-            LEFT JOIN user_dfm u ON pb.created_by = u.id_user
-            WHERE pb.master_allocated = 0 AND (pb.master_id IS NULL OR pb.master_id = '') 
-            AND pb.status NOT IN ('Draft', 'Rejected', 'Closed')
-            ORDER BY pb.period_year DESC, pb.period_month DESC, pb.id_budget ASC";
- $pg_res = mysqli_query($conn, $pg_sql);
- if ($pg_res) {
-     while ($r = mysqli_fetch_assoc($pg_res)) {
-         $pending_items[] = $r;
-     }
- }
 
 // Handle success/error messages
 $success_message = isset($_GET['success']) ? $_GET['success'] : '';
@@ -121,13 +91,10 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
                     </ul>
                 </div>
                 <div class="col-auto float-right ml-auto">
-                    <div class="btn-group" role="group">
+                    <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
                         <?php if ($auth->hasPermission('master_budget', 'create')): ?>
                         <button class="btn btn-primary" data-toggle="modal" data-target="#addMasterModal">
                             <i class="fas fa-plus"></i> <span class="d-none d-md-inline">Tambah Master Budget</span>
-                        </button>
-                        <button class="btn btn-success" data-toggle="modal" data-target="#topupModal">
-                            <i class="fas fa-money-bill-wave"></i> <span class="d-none d-md-inline">Top-Up Dana</span>
                         </button>
                         <?php endif; ?>
                     </div>
@@ -149,87 +116,6 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
             <i class="fas fa-exclamation-circle"></i> <?= htmlspecialchars($error_message) ?>
         </div>
         <?php endif; ?>
-
-        <!-- Review Pengajuan Per Cabang (Ya/Tidak + koreksi nominal) -->
-        <div class="card mb-4">
-            <div class="card-header bg-white">
-                <div class="d-flex justify-content-between align-items-center flex-wrap" style="gap:10px;">
-                    <h5 class="card-title mb-0 font-weight-bold">
-                        <i class="fas fa-clipboard-check text-primary mr-1"></i> Review Pengajuan Per Cabang
-                    </h5>
-                    <form method="GET" class="form-inline" style="gap:8px;">
-                        <select name="rv_month" class="form-control form-control-sm mr-2">
-                            <?php
-                            $mm_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-                            for ($m = 1; $m <= 12; $m++): ?>
-                                <option value="<?= $m ?>" <?= $m === $rv_month ? 'selected' : '' ?>><?= $mm_names[$m] ?></option>
-                            <?php endfor; ?>
-                        </select>
-                        <input type="number" name="rv_year" class="form-control form-control-sm mr-2" style="width:90px;" value="<?= $rv_year ?>">
-                        <button type="submit" class="btn btn-sm btn-outline-primary"><i class="fas fa-filter"></i> Tampilkan</button>
-                    </form>
-                </div>
-            </div>
-            <div class="card-body">
-                <?php if (empty($review_items)): ?>
-                    <p class="text-muted mb-0">Tidak ada pengajuan untuk periode <?= $mm_names[$rv_month] ?> <?= $rv_year ?>.</p>
-                <?php else: ?>
-                <form action="review_pengajuan_process.php" method="POST" id="formReviewPengajuan">
-                    <input type="hidden" name="rv_month" value="<?= $rv_month ?>">
-                    <input type="hidden" name="rv_year" value="<?= $rv_year ?>">
-                    <div class="table-responsive">
-                        <table class="table table-sm table-bordered align-middle">
-                            <thead class="thead-light">
-                                <tr>
-                                    <th>Cabang</th>
-                                    <th>PIC</th>
-                                    <th class="text-right">Nominal Diajukan</th>
-                                    <th width="140">Keputusan</th>
-                                    <th width="200">Nominal Disetujui</th>
-                                    <th>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php foreach ($review_items as $ri): $bid = (int)$ri['id_budget']; ?>
-                                <tr>
-                                    <td><?= htmlspecialchars($ri['nama_cabang'] ?: '-') ?></td>
-                                    <td><?= htmlspecialchars($ri['pic'] ?: '-') ?></td>
-                                    <td class="text-right">Rp <?= number_format($ri['total_allocation'], 0, ',', '.') ?></td>
-                                    <td>
-                                        <div class="custom-control custom-radio">
-                                            <input type="radio" class="custom-control-input rv-decision" name="decision_<?= $bid ?>" id="rv_ya_<?= $bid ?>" value="Sesuai" <?= ($ri['review_decision'] !== 'Dikoreksi') ? 'checked' : '' ?> onchange="toggleRvNominal(<?= $bid ?>)">
-                                            <label class="custom-control-label" for="rv_ya_<?= $bid ?>">Ya</label>
-                                        </div>
-                                        <div class="custom-control custom-radio">
-                                            <input type="radio" class="custom-control-input rv-decision" name="decision_<?= $bid ?>" id="rv_tidak_<?= $bid ?>" value="Dikoreksi" <?= ($ri['review_decision'] === 'Dikoreksi') ? 'checked' : '' ?> onchange="toggleRvNominal(<?= $bid ?>)">
-                                            <label class="custom-control-label" for="rv_tidak_<?= $bid ?>">Tidak</label>
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <input type="text" class="form-control form-control-sm rv-nominal-input rupiah-mask" id="rv_nominal_<?= $bid ?>" name="approved_<?= $bid ?>"
-                                               value="<?= $ri['approved_allocation'] !== null ? number_format($ri['approved_allocation'], 0, ',', '.') : '' ?>"
-                                               placeholder="Nominal yang disetujui"
-                                               <?= ($ri['review_decision'] !== 'Dikoreksi') ? 'disabled' : '' ?>>
-                                    </td>
-                                    <td>
-                                        <?php if ($ri['review_decision'] === 'Dikoreksi'): ?>
-                                            <span class="badge badge-warning">Dikoreksi: Rp <?= number_format($ri['approved_allocation'], 0, ',', '.') ?></span>
-                                        <?php elseif ($ri['review_decision'] === 'Sesuai'): ?>
-                                            <span class="badge badge-success">Sesuai Pengajuan</span>
-                                        <?php else: ?>
-                                            <span class="badge badge-secondary">Belum Direview</span>
-                                        <?php endif; ?>
-                                    </td>
-                                </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                    <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Simpan Review</button>
-                </form>
-                <?php endif; ?>
-            </div>
-        </div>
 
         <!-- Summary Statistics -->
         <div class="row">
@@ -358,7 +244,12 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
                             <?php $no = 1; foreach ($masterBudgets as $budget): ?>
                             <tr>
                                 <td><?= $no++ ?></td>
-                                <td><strong><?= htmlspecialchars($budget['master_id']) ?></strong></td>
+                                <td>
+                                    <strong><?= htmlspecialchars($budget['master_id']) ?></strong>
+                                    <?php $mb_period_lbl = formatMasterPeriodLabel($budget, $bulan_names_mb); if ($mb_period_lbl !== ''): ?>
+                                        <div class="small text-primary font-weight-bold"><i class="far fa-calendar-alt mr-1"></i><?= htmlspecialchars($mb_period_lbl) ?></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?= date('d/m/Y', strtotime($budget['tanggal'])) ?></td>
                                 <td>
                                     <?php
@@ -402,18 +293,11 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
                                 </td>
                                 <td><?= htmlspecialchars($budget['description']) ?></td>
                                 <td class="text-center">
-                                    <div class="btn-group" role="group">
+                                    <div class="d-inline-flex align-items-center justify-content-center" style="gap: 5px;">
                                         <a href="detail.php?id=<?= urlencode($budget['master_id']) ?>" 
                                            class="btn btn-sm btn-info" title="Detail">
                                             <i class="fas fa-eye"></i>
                                         </a>
-                                        <?php if ($auth->hasPermission('master_budget', 'create')): ?>
-                                        <button class="btn btn-sm btn-success" 
-                                                onclick="showTopupModal('<?= htmlspecialchars($budget['master_id']) ?>')" 
-                                                title="Top-Up">
-                                            <i class="fas fa-plus-circle"></i>
-                                        </button>
-                                        <?php endif; ?>
                                         <?php if ($auth->hasPermission('master_budget', 'delete')): ?>
                                             <?php if ($budget['amount_out'] > 0): ?>
                                                 <button class="btn btn-sm btn-secondary" disabled title="Tidak dapat dihapus, dana sudah digunakan">
@@ -446,165 +330,122 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
     
     <!-- Modal: Add Master Budget -->
     <div class="modal fade" id="addMasterModal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
             <div class="modal-content">
                 <form action="master_insert.php" method="POST">
                     <div class="modal-header bg-info text-white">
-                        <h5 class="modal-title"><i class="fas fa-plus"></i> Tambah Master Budget</h5>
+                        <h5 class="modal-title"><i class="fas fa-plus"></i> Input Master Budget</h5>
                         <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
                     </div>
-                    <div class="modal-body">
-                        <!-- Pilih Periode Anggaran (Bulan & Tahun) - Fase 2 Item 11 -->
-                        <div class="row">
-                            <div class="col-7">
-                                <div class="form-group mb-2">
-                                    <label class="font-weight-bold small">Periode Bulan <span class="text-danger">*</span></label>
-                                    <select name="periode_bulan" id="mb_periode_bulan" class="form-control form-control-sm font-weight-bold" onchange="autoFillMasterDesc()">
-                                        <?php
-                                        $bulan_names_mb = [1=>'Januari',2=>'Februari',3=>'Maret',4=>'April',5=>'Mei',6=>'Juni',7=>'Juli',8=>'Agustus',9=>'September',10=>'Oktober',11=>'November',12=>'Desember'];
-                                        $cur_m = (int)date('n');
-                                        $next_m = ($cur_m % 12) + 1;
-                                        foreach ($bulan_names_mb as $b_num => $b_str): ?>
-                                            <option value="<?= $b_num ?>" <?= $b_num === $next_m ? 'selected' : '' ?>><?= $b_str ?></option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </div>
+                    <div class="modal-body" style="overflow-x: hidden;">
+                        <input type="hidden" name="isi_nominal" value="1">
+                        <input type="hidden" name="copied_budget_ids" id="copied_budget_ids" value="">
+                        <!-- Row 1: Periode Bulan, Tahun, Tanggal -->
+                        <div class="form-row mb-2">
+                            <div class="col-md-5 mb-2">
+                                <label class="font-weight-bold small mb-1">Periode Bulan <span class="text-danger">*</span></label>
+                                <select name="periode_bulan" id="mb_periode_bulan" class="form-control form-control-sm font-weight-bold" onchange="onMasterPeriodChange()">
+                                    <?php
+                                    $cur_m = (int)date('n');
+                                    foreach ($bulan_names_mb as $b_num => $b_str): ?>
+                                        <option value="<?= $b_num ?>" <?= $b_num === $cur_m ? 'selected' : '' ?>><?= $b_str ?></option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
-                            <div class="col-5">
-                                <div class="form-group mb-2">
-                                    <label class="font-weight-bold small">Tahun <span class="text-danger">*</span></label>
-                                    <input type="number" name="periode_tahun" id="mb_periode_tahun" class="form-control form-control-sm font-weight-bold" value="<?= (int)date('Y') + ($cur_m == 12 ? 1 : 0) ?>" required onchange="autoFillMasterDesc()">
+                            <div class="col-md-3 mb-2">
+                                <label class="font-weight-bold small mb-1">Tahun <span class="text-danger">*</span></label>
+                                <input type="number" name="periode_tahun" id="mb_periode_tahun" class="form-control form-control-sm font-weight-bold" value="<?= (int)date('Y') ?>" required onchange="onMasterPeriodChange()">
+                            </div>
+                            <div class="col-md-4 mb-2">
+                                <label class="font-weight-bold small mb-1">Tanggal Master <span class="text-danger">*</span></label>
+                                <input type="date" name="tanggal" class="form-control form-control-sm" required value="<?= date('Y-m-d') ?>">
+                            </div>
+                        </div>
+
+                        <!-- Panel Copy Total Pengajuan Bulanan Cabang -->
+                        <div class="card border-primary mb-3" id="copySubmissionsCard">
+                            <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center flex-wrap" style="gap:6px;">
+                                <strong class="small font-weight-bold mb-0">
+                                    <i class="fas fa-copy mr-1"></i> Pengajuan Bulanan Cabang (Approved Asmen / Manager)
+                                </strong>
+                                <span class="badge badge-light text-dark" id="sub_count_badge">Memuat...</span>
+                            </div>
+                            <div class="card-body p-2">
+                                <div id="sub_preview_list" class="small text-muted mb-2" style="max-height: 170px; overflow-y: auto;">
+                                    Memuat pengajuan bulanan untuk periode ini...
+                                </div>
+                                <div id="sub_pending_note" class="small text-warning font-weight-bold mb-2" style="display:none;"></div>
+                                <div class="d-flex justify-content-between align-items-center flex-wrap pt-2 border-top" style="gap:8px;">
+                                    <div>
+                                        <span class="small text-muted">Total Siap Copy:</span>
+                                        <strong class="text-primary ml-1" id="sub_copy_total_lbl">Rp 0</strong>
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-primary font-weight-bold" id="btnCopyPeriodTotal" onclick="copyPeriodTotalToMaster()" disabled>
+                                        <i class="fas fa-copy mr-1"></i> Copy Total Pengajuan
+                                    </button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="form-group mb-3">
-                            <label class="font-weight-bold small">Tanggal Pembuatan Master Budget <span class="text-danger">*</span></label>
-                            <input type="date" name="tanggal" class="form-control form-control-sm" required value="<?= date('Y-m-d') ?>">
+                        <!-- Row 2: Dana Pusat & Kategori Anggaran -->
+                        <div class="form-row mb-2">
+                            <div class="col-md-6 mb-2" id="group_dana_awal">
+                                <label class="font-weight-bold small mb-1">Total Anggaran Master <span class="text-danger">*</span></label>
+                                <div class="input-group input-group-sm">
+                                    <div class="input-group-prepend">
+                                        <span class="input-group-text font-weight-bold">Rp</span>
+                                    </div>
+                                    <input type="text" id="amount_display" class="form-control form-control-sm font-weight-bold" placeholder="0" autocomplete="off">
+                                    <input type="hidden" name="amount" id="amount_value" value="0">
+                                </div>
+                                <small class="text-muted" id="amount_copy_hint" style="font-size:11px;">Klik <strong>Copy Total Pengajuan</strong> agar clop dengan total anggaran bulan terpilih.</small>
+                            </div>
+                            <div class="col-md-6 mb-2">
+                                <label class="font-weight-bold small mb-1">Kategori Anggaran <span class="text-danger">*</span></label>
+                                <select name="kategori" id="mb_kategori_select" class="form-control form-control-sm font-weight-bold" required onchange="autoFillMasterDesc()">
+                                    <option value="">— Pilih Kategori —</option>
+                                    <option value="Kas Kecil">Kas Kecil</option>
+                                    <option value="Kas Besar">Kas Besar</option>
+                                    <option value="Kas Besar BCA">Kas Besar BCA</option>
+                                </select>
+                                <small class="text-muted" style="font-size:11px;">Jenis anggaran yang dibuat</small>
+                            </div>
                         </div>
                         
-                        <!-- Opsi Pengisian Nominal Saldo (Fase 2 Item 11) -->
-                        <div class="form-group mb-3 p-2 border rounded" style="background: #f8fafc;">
-                            <label class="font-weight-bold small d-block mb-1">Opsi Pengisian Saldo Awal</label>
-                            <div class="custom-control custom-radio custom-control-inline">
-                                <input type="radio" id="isi_nominal_ya" name="isi_nominal" value="1" class="custom-control-input" checked onchange="toggleIsiNominal()">
-                                <label class="custom-control-label font-weight-bold text-success small" for="isi_nominal_ya">
-                                    <i class="fas fa-check-circle mr-1"></i>Ya, Isi Saldo Awal Sekarang
-                                </label>
+                        <!-- Row 3: Sisa Bulan Lalu (opsional) -->
+                        <div class="form-group mb-2 p-2 border rounded">
+                            <div class="d-flex justify-content-between align-items-center flex-wrap">
+                                <span class="small font-weight-bold text-secondary">Pindahkan Sisa Tutup Buku Periode Lalu (Opsional)</span>
+                                <div class="custom-control custom-switch">
+                                    <input type="checkbox" class="custom-control-input" id="has_carryover" name="has_carryover" value="1" onchange="toggleCarryover()">
+                                    <label class="custom-control-label small" for="has_carryover">Gunakan Sisa</label>
+                                </div>
                             </div>
-                            <div class="custom-control custom-radio custom-control-inline">
-                                <input type="radio" id="isi_nominal_tidak" name="isi_nominal" value="0" class="custom-control-input" onchange="toggleIsiNominal()">
-                                <label class="custom-control-label font-weight-bold text-primary small" for="isi_nominal_tidak">
-                                    <i class="fas fa-layer-group mr-1"></i>Tidak (Diisi Bertahap via Top-Up)
-                                </label>
+                            <div class="input-group input-group-sm mt-1" id="carryover_field" style="display: none;">
+                                <div class="input-group-prepend">
+                                    <span class="input-group-text font-weight-bold">Rp</span>
+                                </div>
+                                <input type="text" id="carryover_display" class="form-control form-control-sm" placeholder="0" autocomplete="off">
+                                <input type="hidden" name="carryover_amount" id="carryover_value" value="0">
                             </div>
-                            <small class="text-muted d-block mt-1" style="font-size:11px;">
-                                *Jika memilih "Tidak", master budget akan dibuat dengan saldo awal Rp 0 dan saldo diisi bertahap melalui tombol Top-Up Dana.
+                            <small id="carryover_hint" class="text-muted d-block mt-1" style="font-size:11px;">
+                                <?php if ($last_remaining > 0): ?>
+                                    Tersedia saldo Rp <?= number_format($last_remaining, 0, ',', '.') ?> di Master sebelumnya (aktifkan hanya jika memindahkan sisa tutup buku bulan lalu).
+                                <?php else: ?>
+                                    Tidak ada sisa saldo dari periode sebelumnya.
+                                <?php endif; ?>
                             </small>
                         </div>
 
-                        <div class="form-group" id="group_dana_awal">
-                            <label class="font-weight-bold small">Jumlah Dana Awal <span class="text-danger">*</span></label>
-                            <div class="input-group">
-                                <div class="input-group-prepend">
-                                    <span class="input-group-text">Rp</span>
-                                </div>
-                                <input type="text" id="amount_display" class="form-control" required placeholder="0" autocomplete="off">
-                                <input type="hidden" name="amount" id="amount_value" value="0">
-                            </div>
-                            <small class="text-muted">Masukkan jumlah dana baru dalam Rupiah</small>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label class="d-flex justify-content-between align-items-center">
-                                <span>Sisa Budget Bulan Lalu</span>
-                                <div class="custom-control custom-switch">
-                                    <input type="checkbox" class="custom-control-input" id="has_carryover" name="has_carryover" value="1" onchange="toggleCarryover()" <?= $last_remaining > 0 ? 'checked' : '' ?>>
-                                    <label class="custom-control-label" for="has_carryover">Gunakan Sisa</label>
-                                </div>
-                            </label>
-                            <div class="input-group" id="carryover_field" style="<?= $last_remaining > 0 ? 'display: flex;' : 'display: none;' ?>">
-                                <div class="input-group-prepend">
-                                    <span class="input-group-text">Rp</span>
-                                </div>
-                                <input type="text" id="carryover_display" class="form-control" placeholder="0" autocomplete="off" value="<?= $last_remaining > 0 ? number_format($last_remaining, 0, ',', '.') : '' ?>">
-                                <input type="hidden" name="carryover_amount" id="carryover_value" value="<?= $last_remaining ?>">
-                            </div>
-                            <?php if ($last_remaining > 0): ?>
-                                <small class="text-success">
-                                    <i class="fas fa-info-circle"></i> Terdeteksi sisa budget sebesar <strong>Rp <?= number_format($last_remaining, 0, ',', '.') ?></strong> dari periode sebelumnya
-                                </small>
-                            <?php else: ?>
-                                <small class="text-muted">Tidak ada sisa budget dari periode sebelumnya</small>
-                            <?php endif; ?>
+                        <div id="total_info" class="alert alert-info py-2 px-3 mb-2 small" style="display: none;">
+                            <strong>Total Anggaran Master:</strong> <span id="total_amount" class="font-weight-bold text-primary">Rp 0</span>
+                            <span class="ml-2 text-muted">(Dana Baru: <span id="info_new">Rp 0</span> + Carry-Over: <span id="info_carryover">Rp 0</span>)</span>
                         </div>
 
-                        <?php if (!empty($pending_items)): ?>
-                        <div class="alert alert-warning mt-3">
-                            <strong>Pengajuan Bulanan Pending</strong>
-                                <div>
-                                    <?php foreach ($pending_items as $pi):
-                                        $effective_amount = $pi['approved_allocation'] !== null ? (float)$pi['approved_allocation'] : (float)$pi['total_allocation'];
-                                    ?>
-                                    <div class="form-check py-1">
-                                        <input class="form-check-input commit-checkbox" type="checkbox" name="commit_budget_id[]"
-                                               value="<?= intval($pi['id_budget']) ?>"
-                                               data-amount="<?= $effective_amount ?>"
-                                               id="commit_<?= intval($pi['id_budget']) ?>"
-                                               onchange="updateSelectedTotal()">
-                                        <label class="form-check-label" for="commit_<?= intval($pi['id_budget']) ?>">
-                                            <?= str_pad(intval($pi['period_month']),2,'0',STR_PAD_LEFT) ?>/<?= $pi['period_year'] ?> — Rp <?= number_format($effective_amount,0,',','.') ?>
-                                            <?php if ($pi['review_decision'] === 'Dikoreksi'): ?>
-                                                <span class="text-muted small">(diajukan: Rp <?= number_format($pi['total_allocation'],0,',','.') ?>)</span>
-                                            <?php endif; ?>
-                                            <?php if (!empty($pi['budget_name'])): ?>
-                                                — <strong><?= htmlspecialchars($pi['budget_name']) ?></strong>
-                                            <?php endif; ?>
-                                            <?php
-                                                $b_type = isset($pi['budget_type']) ? $pi['budget_type'] : 'biasa';
-                                                $b_label = ($b_type === 'besar') ? 'Besar' : 'Biasa';
-                                                $b_class = ($b_type === 'besar') ? 'badge-primary' : 'badge-info';
-                                            ?>
-                                            <span class="badge <?= $b_class ?> ml-1"><?= $b_label ?></span>
-                                            <?php if ($pi['review_decision'] === 'Dikoreksi'): ?>
-                                                <span class="badge badge-warning ml-1">Dikoreksi</span>
-                                            <?php elseif ($pi['review_decision'] === null): ?>
-                                                <span class="badge badge-secondary ml-1">Belum Direview</span>
-                                            <?php endif; ?>
-                                            <?php if (!empty($pi['pic'])): ?>
-                                                — PIC: <?= htmlspecialchars($pi['pic']) ?>
-                                            <?php endif; ?>
-                                        </label>
-                                    </div>
-                                    <?php endforeach; ?>
-                                </div>
-                                <div id="selected_total_info" class="mt-2 pt-2 border-top" style="display: none;">
-                                    <strong>Total Pengajuan Terpilih:</strong> <span id="selected_total_amount" class="text-danger font-weight-bold">Rp 0</span>
-                                </div>
-                        </div>
-                        <?php endif; ?>
-                        
-                        <div id="total_info" class="alert alert-info" style="<?= $last_remaining > 0 ? 'display: block;' : 'display: none;' ?>">
-                            <strong>Total Master Budget:</strong> <span id="total_amount">Rp <?= $last_remaining > 0 ? number_format($last_remaining, 0, ',', '.') : '0' ?></span>
-                            <div class="mt-1">
-                                <small>Dana Baru: <span id="info_new">Rp 0</span> + Sisa Bulan Lalu: <span id="info_carryover">Rp <?= $last_remaining > 0 ? number_format($last_remaining, 0, ',', '.') : '0' ?></span></small>
-                            </div>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Kategori Anggaran <span class="text-danger">*</span></label>
-                            <select name="kategori" id="mb_kategori_select" class="form-control" required onchange="autoFillMasterDesc()">
-                                <option value="">— Pilih Kategori —</option>
-                                <option value="Kas Kecil">Kas Kecil</option>
-                                <option value="Kas Besar">Kas Besar</option>
-                                <option value="Kas Besar BCA">Kas Besar BCA</option>
-                            </select>
-                            <small class="text-muted">Pilih jenis anggaran yang akan dibuat</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Deskripsi <span class="text-danger">*</span></label>
-                            <textarea name="description" id="mb_description" class="form-control" rows="3" required placeholder="Contoh: Master Kas Kecil Periode Desember 2026"></textarea>
+                        <!-- Row 4: Deskripsi -->
+                        <div class="form-group mb-0">
+                            <label class="font-weight-bold small mb-1">Deskripsi Master Budget <span class="text-danger">*</span></label>
+                            <textarea name="description" id="mb_description" class="form-control form-control-sm" rows="2" required placeholder="Contoh: Master Kas Besar Periode Desember 2026"></textarea>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -617,58 +458,7 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
             </div>
         </div>
     </div>
-    
-    <!-- Modal: Top-Up -->
-    <div class="modal fade" id="topupModal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-            <div class="modal-content">
-                <form action="master_topup.php" method="POST">
-                    <div class="modal-header bg-success text-white">
-                        <h5 class="modal-title"><i class="fas fa-money-bill-wave"></i> Top-Up Master Budget</h5>
-                        <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="form-group">
-                            <label>Pilih Master Budget <span class="text-danger">*</span></label>
-                            <select name="master_id" id="topup_master_id" class="form-control" required>
-                                <option value="">-- Pilih Master --</option>
-                                <?php foreach ($masterBudgets as $budget): ?>
-                                <option value="<?= htmlspecialchars($budget['master_id']) ?>">
-                                    <?= htmlspecialchars($budget['master_id']) ?> - 
-                                    Saldo: Rp <?= number_format($budget['balance'], 0, ',', '.') ?>
-                                </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Jumlah Top-Up <span class="text-danger">*</span></label>
-                            <div class="input-group">
-                                <div class="input-group-prepend">
-                                    <span class="input-group-text">Rp</span>
-                                </div>
-                                <input type="text" id="topup_amount_display" class="form-control" required placeholder="0" autocomplete="off">
-                                <input type="hidden" name="amount" id="topup_amount_value">
-                            </div>
-                            <small class="text-muted">Masukkan jumlah top-up dalam Rupiah (contoh: 2.000.000)</small>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Catatan</label>
-                            <textarea name="note" class="form-control" rows="2"></textarea>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
-                        <button type="submit" class="btn btn-success">
-                            <i class="fas fa-check"></i> Top-Up
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-    
+
     <!-- Modal: Konfirmasi Hapus -->
     <div class="modal fade" id="deleteModal" tabindex="-1">
         <div class="modal-dialog modal-dialog-centered">
@@ -976,111 +766,106 @@ $(document).ready(function() {
     }, 500);
 });
 
-function showTopupModal(masterId) {
-    $('#topup_master_id').val(masterId);
-    $('#topupModal').modal('show');
+// --- Helper Format & Parse Rupiah ---
+function formatRupiah(angka) {
+    var clean = String(angka === null || angka === undefined ? '' : angka).replace(/[^\d]/g, '');
+    if (clean === '') return '';
+    return clean.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
-// Format number to Rupiah (with dots as thousand separator)
-function formatRupiah(angka, prefix = '') {
-    var number_string = angka.replace(/[^,\d]/g, '').toString();
-    var split = number_string.split(',');
-    var sisa = split[0].length % 3;
-    var rupiah = split[0].substr(0, sisa);
-    var ribuan = split[0].substr(sisa).match(/\d{3}/gi);
-    
-    if (ribuan) {
-        var separator = sisa ? '.' : '';
-        rupiah += separator + ribuan.join('.');
-    }
-    
-    rupiah = split[1] != undefined ? rupiah + ',' + split[1] : rupiah;
-    return prefix == undefined ? rupiah : (rupiah ? prefix + rupiah : '');
+function parseRupiah(str) {
+    var clean = String(str === null || str === undefined ? '' : str).replace(/[^\d]/g, '');
+    return clean === '' ? 0 : parseInt(clean, 10);
 }
 
-// Parse Rupiah format to number
-function parseRupiah(rupiah) {
-    return parseInt(rupiah.replace(/\./g, '').replace(/,/g, '')) || 0;
-}
+// --- Copy Total Pengajuan Bulanan (Approved Asmen / Manager) ---
+var lastCarryoverDetected = { amount: <?= $last_remaining > 0 ? $last_remaining : 0 ?>, formatted: '<?= $last_remaining > 0 ? number_format($last_remaining, 0, ',', '.') : '0' ?>' };
+var currentPeriodSubmissions = { total: 0, ids: [], count: 0 };
 
-// Review Pengajuan Per Cabang - toggle input nominal koreksi
-function toggleRvNominal(bid) {
-    var isTidak = $('#rv_tidak_' + bid).is(':checked');
-    var $input = $('#rv_nominal_' + bid);
-    $input.prop('disabled', !isTidak);
-    if (!isTidak) $input.val('');
-}
-
-$(document).on('input', '.rv-nominal-input', function() {
-    this.value = formatRupiah(this.value);
-});
-
-$('#formReviewPengajuan').on('submit', function(e) {
-    var ok = true;
-    $('.rv-nominal-input:not([disabled])').each(function() {
-        if (parseRupiah($(this).val()) <= 0) ok = false;
+function escMbHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, function(m) {
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m];
     });
-    if (!ok) {
-        e.preventDefault();
-        showAlert('Untuk pengajuan yang dipilih "Tidak", isi nominal yang disetujui (harus lebih dari 0).', 'warning');
-    }
-});
-
-// Show error modal
-function showErrorModal(title, content) {
-    $('#errorModal .modal-title').html('<i class="fas fa-times-circle"></i> ' + title);
-    $('#error_content').html(content);
-    $('#errorModal').modal('show');
 }
 
-// Get total dari checkbox pengajuan yang dipilih
-function getSelectedTotal() {
-    var total = 0;
-    $('.commit-checkbox:checked').each(function() {
-        total += parseFloat($(this).data('amount')) || 0;
-    });
-    return total;
-}
+function loadPeriodSubmissions() {
+    var bln = parseInt($('#mb_periode_bulan').val(), 10) || 1;
+    var thn = parseInt($('#mb_periode_tahun').val(), 10) || <?= (int)date('Y') ?>;
 
-// Update tampilan total pengajuan terpilih
-function updateSelectedTotal() {
-    var total = getSelectedTotal();
-    
-    // Hapus warning lama dulu
-    $('#saldo_warning').remove();
-    
-    if (total > 0) {
-        $('#selected_total_info').show();
-        $('#selected_total_amount').text('Rp ' + formatRupiah(total.toString()));
-        
-        // Cek apakah saldo cukup
-        var amountValue = parseInt($('#amount_value').val()) || 0;
-        var carryoverValue = parseInt($('#carryover_value').val()) || 0;
-        var totalSaldo = amountValue + carryoverValue;
-        
-        if (totalSaldo < total) {
-            $('#selected_total_amount').removeClass('text-success').addClass('text-danger');
-            $('#selected_total_info').append('<div id="saldo_warning" class="text-danger small mt-1"><i class="fas fa-exclamation-triangle"></i> Saldo tidak mencukupi! Kurang: Rp ' + formatRupiah((total - totalSaldo).toString()) + '</div>');
-        } else {
-            $('#selected_total_amount').removeClass('text-danger').addClass('text-success');
+    $('#sub_count_badge').text('Memuat...');
+    $('#sub_preview_list').html('<div class="text-muted py-1"><i class="fas fa-spinner fa-spin mr-1"></i> Memuat pengajuan periode ini...</div>');
+    $('#btnCopyPeriodTotal').prop('disabled', true);
+    $('#sub_pending_note').hide().html('');
+
+    $.ajax({
+        url: 'get_period_submissions.php',
+        type: 'GET',
+        dataType: 'json',
+        data: { bulan: bln, tahun: thn },
+        success: function(res) {
+            if (!res || !res.success) {
+                $('#sub_count_badge').text('0 Cabang');
+                $('#sub_preview_list').html('<span class="text-danger">Gagal memuat pengajuan bulanan.</span>');
+                return;
+            }
+
+            var items = res.items || [];
+            var useTotal = res.total_unlinked > 0 ? res.total_unlinked : res.total_all;
+            var useIds   = (res.unlinked_ids && res.unlinked_ids.length > 0) ? res.unlinked_ids : (res.all_ids || []);
+
+            currentPeriodSubmissions = { total: useTotal, ids: useIds, count: items.length };
+            $('#sub_count_badge').text(items.length + ' Pengajuan');
+            $('#sub_copy_total_lbl').text('Rp ' + formatRupiah(String(Math.round(useTotal))));
+
+            if (res.pending_count > 0) {
+                $('#sub_pending_note').html('<i class="fas fa-clock mr-1"></i> Catatan: masih ada ' + res.pending_count + ' pengajuan periode ini yang menunggu approval Asmen / Manager.').show();
+            }
+
+            if (items.length === 0) {
+                $('#sub_preview_list').html('<div class="text-muted py-1"><i class="fas fa-info-circle mr-1"></i> Belum ada pengajuan bulanan yang di-approve Asmen / Manager untuk periode ini.</div>');
+                $('#btnCopyPeriodTotal').prop('disabled', true);
+                return;
+            }
+
+            var html = '<table class="table table-sm table-bordered mb-0" style="font-size:11.5px;"><thead class="thead-light"><tr><th>Cabang</th><th>Anggaran / PIC</th><th class="text-right">Nominal</th><th class="text-center">Status</th></tr></thead><tbody>';
+            items.forEach(function(it) {
+                var badge = it.has_master
+                    ? '<span class="badge badge-secondary" title="Sudah terhubung ke ' + escMbHtml(it.master_id) + '">Synced</span>'
+                    : '<span class="badge badge-success">' + escMbHtml(it.status) + '</span>';
+                html += '<tr>' +
+                    '<td><strong>' + escMbHtml(it.cabang) + '</strong></td>' +
+                    '<td>' + escMbHtml(it.budget_name) + '<div class="text-muted" style="font-size:10.5px;">PIC: ' + escMbHtml(it.pic) + '</div></td>' +
+                    '<td class="text-right font-weight-bold text-dark" style="white-space:nowrap;">Rp ' + formatRupiah(String(Math.round(it.nominal))) + '</td>' +
+                    '<td class="text-center">' + badge + '</td>' +
+                    '</tr>';
+            });
+            html += '</tbody></table>';
+            $('#sub_preview_list').html(html);
+            $('#btnCopyPeriodTotal').prop('disabled', useTotal <= 0);
+        },
+        error: function() {
+            $('#sub_count_badge').text('Error');
+            $('#sub_preview_list').html('<span class="text-danger">Gagal memuat pengajuan bulanan.</span>');
         }
-    } else {
-        $('#selected_total_info').hide();
-    }
+    });
 }
 
-// Toggle carryover field
-function toggleIsiNominal() {
-    var isYa = $('#isi_nominal_ya').is(':checked');
-    if (isYa) {
-        $('#group_dana_awal').show();
-        $('#amount_display').prop('required', true);
-    } else {
-        $('#group_dana_awal').hide();
-        $('#amount_display').prop('required', false).val('');
-        $('#amount_value').val('0');
-        updateTotalAmount();
-    }
+function copyPeriodTotalToMaster() {
+    var tot = Math.round(currentPeriodSubmissions.total || 0);
+    if (tot <= 0) return;
+
+    $('#amount_value').val(tot);
+    $('#amount_display').val(formatRupiah(String(tot)));
+    $('#copied_budget_ids').val((currentPeriodSubmissions.ids || []).join(','));
+    $('#amount_copy_hint').html('<span class="text-success font-weight-bold"><i class="fas fa-check-circle mr-1"></i> Tersalin Rp ' + formatRupiah(String(tot)) + ' (Clop dengan ' + (currentPeriodSubmissions.ids || []).length + ' pengajuan bulanan).</span>');
+    updateTotalAmount();
+}
+
+function onMasterPeriodChange() {
+    autoFillMasterDesc();
+    $('#copied_budget_ids').val('');
+    $('#amount_copy_hint').html('Klik <strong>Copy Total Pengajuan</strong> agar clop dengan total anggaran bulan terpilih.');
+    loadPeriodSubmissions();
 }
 
 function autoFillMasterDesc() {
@@ -1100,179 +885,102 @@ $(document).on('input', '#mb_description', function() {
 function toggleCarryover() {
     const checkbox = document.getElementById('has_carryover');
     const field = document.getElementById('carryover_field');
-    const totalInfo = document.getElementById('total_info');
-    
     if (checkbox.checked) {
         field.style.display = 'flex';
-        totalInfo.style.display = 'block';
+        if ((parseInt($('#carryover_value').val()) || 0) === 0 && lastCarryoverDetected.amount > 0) {
+            $('#carryover_display').val(lastCarryoverDetected.formatted);
+            $('#carryover_value').val(lastCarryoverDetected.amount);
+        }
     } else {
         field.style.display = 'none';
         document.getElementById('carryover_display').value = '';
         document.getElementById('carryover_value').value = '0';
-        updateTotalAmount();
     }
+    updateTotalAmount();
 }
 
 // Update total amount calculation
 function updateTotalAmount() {
     const newAmount = parseRupiah($('#amount_display').val() || '0');
-    const carryoverAmount = parseRupiah($('#carryover_display').val() || '0');
+    const carryoverAmount = $('#has_carryover').is(':checked') ? parseRupiah($('#carryover_display').val() || '0') : 0;
     const total = newAmount + carryoverAmount;
     
     $('#total_amount').text('Rp ' + formatRupiah(total.toString()));
     $('#info_new').text('Rp ' + formatRupiah(newAmount.toString()));
     $('#info_carryover').text('Rp ' + formatRupiah(carryoverAmount.toString()));
     
-    if (total > 0) {
+    if (total > 0 || $('#has_carryover').is(':checked')) {
         $('#total_info').show();
-    } else if (!$('#has_carryover').is(':checked')) {
+    } else {
         $('#total_info').hide();
     }
-    
-    // Update validasi saldo vs pengajuan terpilih
-    updateSelectedTotal();
 }
 
-// Initialize Rupiah format inputs
+function lockSubmitBtn($form, label) {
+    var submitBtn = $form.find('button[type="submit"]');
+    submitBtn.prop('disabled', true);
+    var originalText = submitBtn.html();
+    submitBtn.html('<i class="fas fa-spinner fa-spin"></i> ' + label);
+    setTimeout(function() {
+        submitBtn.prop('disabled', false).html(originalText);
+    }, 8000);
+}
+
+// Initialize Rupiah format inputs & modal handlers
 $(document).ready(function() {
-    // Format input for Jumlah Dana Awal (Add Master Budget)
-    $('#amount_display').on('keyup', function(e) {
+    $('#amount_display').on('keyup', function() {
         var value = $(this).val();
         $(this).val(formatRupiah(value));
         $('#amount_value').val(parseRupiah(value));
+        if (parseRupiah(value) !== Math.round(currentPeriodSubmissions.total || 0)) {
+            $('#copied_budget_ids').val('');
+        }
         updateTotalAmount();
     });
     
-    // Format input for Carryover Amount
-    $('#carryover_display').on('keyup', function(e) {
+    $('#carryover_display').on('keyup', function() {
         var value = $(this).val();
         $(this).val(formatRupiah(value));
         $('#carryover_value').val(parseRupiah(value));
         updateTotalAmount();
     });
     
-    // Format input for Jumlah Top-Up
-    $('#topup_amount_display').on('keyup', function(e) {
-        var value = $(this).val();
-        $(this).val(formatRupiah(value));
-        $('#topup_amount_value').val(parseRupiah(value));
-    });
-    
-    // Initialize carryover display on modal open - fetch latest data
+    // Load saldo periode lalu & daftar pengajuan bulanan saat modal dibuka
     $('#addMasterModal').on('shown.bs.modal', function() {
-        // Fetch latest remaining budget from server
+        loadPeriodSubmissions();
         $.ajax({
             url: 'get_last_remaining.php',
             type: 'GET',
             dataType: 'json',
             success: function(response) {
                 if (response.success && response.remaining > 0) {
-                    // Auto-fill carryover with latest data
-                    $('#carryover_display').val(response.remaining_formatted);
-                    $('#carryover_value').val(response.remaining);
-                    $('#has_carryover').prop('checked', true);
-                    $('#carryover_field').show();
-                    
-                    // Update info message
-                    const infoMsg = '<i class="fas fa-info-circle"></i> Terdeteksi sisa budget sebesar <strong>Rp ' + 
-                                   response.remaining_formatted + '</strong> dari periode sebelumnya';
-                    $('#carryover_field').next('small').html(infoMsg).removeClass('text-muted').addClass('text-success');
-                    
-                    // Trigger calculation
-                    updateTotalAmount();
+                    lastCarryoverDetected = { amount: response.remaining, formatted: response.remaining_formatted };
+                    $('#carryover_hint').html('<i class="fas fa-info-circle text-info"></i> Tersedia saldo <strong>Rp ' + response.remaining_formatted + '</strong> di Master sebelumnya (aktifkan hanya jika memindahkan sisa tutup buku bulan lalu).');
                 } else {
-                    // No remaining budget
-                    $('#carryover_display').val('');
-                    $('#carryover_value').val('0');
-                    $('#has_carryover').prop('checked', false);
-                    $('#carryover_field').hide();
-                    $('#total_info').hide();
-                    
-                    $('#carryover_field').next('small').html('Tidak ada sisa budget dari periode sebelumnya')
-                        .removeClass('text-success').addClass('text-muted');
+                    lastCarryoverDetected = { amount: 0, formatted: '0' };
+                    $('#carryover_hint').text('Tidak ada sisa saldo dari periode sebelumnya.');
                 }
-            },
-            error: function() {
-                // Silent fail - no action needed
             }
         });
     });
-    
-    // Reset form on modal close
-    $('#addMasterModal').on('hidden.bs.modal', function() {
-        $('#amount_display').val('');
-        $('#amount_value').val('0');
-        // Carryover will be refreshed on next open
-    });
-    
-    // Validate on form submit - Add Master Budget
-    $('#addMasterModal form').on('submit', function(e) {
-        var amountValue = parseInt($('#amount_value').val()) || 0;
-        if (amountValue <= 0) {
-            e.preventDefault();
-            showErrorModal('Jumlah Dana Awal Tidak Valid', 
-                '<p>Jumlah Dana Awal harus lebih besar dari <strong>Rp 0</strong></p>' +
-                '<p class="text-muted mb-0">Silakan masukkan jumlah dana yang valid.</p>');
-            $('#amount_display').focus();
-            return false;
-        }
-        
-        // Validasi: total saldo harus cukup untuk pengajuan yang dipilih
-        var carryoverValue = parseInt($('#carryover_value').val()) || 0;
-        var totalSaldo = amountValue + carryoverValue;
-        var selectedTotal = getSelectedTotal();
-        
-        if (selectedTotal > 0 && totalSaldo < selectedTotal) {
-            e.preventDefault();
-            var kekurangan = selectedTotal - totalSaldo;
-            showErrorModal('Saldo Tidak Mencukupi', 
-                '<div class="alert alert-danger mb-3">' +
-                '<i class="fas fa-exclamation-triangle"></i> <strong>Dana yang dimasukkan kurang dari total pengajuan!</strong>' +
-                '</div>' +
-                '<table class="table table-sm table-bordered">' +
-                '<tr><td width="50%">Total Saldo</td><td class="text-right"><strong>Rp ' + formatRupiah(totalSaldo.toString()) + '</strong></td></tr>' +
-                '<tr><td>Total Pengajuan Terpilih</td><td class="text-right text-danger"><strong>Rp ' + formatRupiah(selectedTotal.toString()) + '</strong></td></tr>' +
-                '<tr class="table-danger"><td>Kekurangan</td><td class="text-right"><strong>Rp ' + formatRupiah(kekurangan.toString()) + '</strong></td></tr>' +
-                '</table>' +
-                '<p class="text-muted mb-0"><i class="fas fa-info-circle"></i> Silakan tambah dana atau kurangi pengajuan yang dipilih.</p>');
-            return false;
-        }
 
-        // Prevent double submit
-        var submitBtn = $(this).find('button[type="submit"]');
-        submitBtn.prop('disabled', true);
-        var originalText = submitBtn.html();
-        submitBtn.html('<i class="fas fa-spinner fa-spin"></i> Menyimpan...');
-        // Fallback re-enable if request takes too long or fails silently
-        setTimeout(function() {
-            submitBtn.prop('disabled', false).html(originalText);
-        }, 8000);
-        
+    // Submit - Add Master Budget
+    $('#addMasterModal form').on('submit', function(e) {
+        lockSubmitBtn($(this), 'Menyimpan...');
         return true;
     });
     
-    // Validate on form submit - Top-Up
-    $('#topupModal form').on('submit', function(e) {
-        var amountValue = parseInt($('#topup_amount_value').val()) || 0;
-        if (amountValue <= 0) {
-            e.preventDefault();
-            showErrorModal('Jumlah Top-Up Tidak Valid', 
-                '<p>Jumlah Top-Up harus lebih besar dari <strong>Rp 0</strong></p>' +
-                '<p class="text-muted mb-0">Silakan masukkan jumlah top-up yang valid.</p>');
-            $('#topup_amount_display').focus();
-            return false;
-        }
-    });
-    
-    // Reset form when modal is closed
+    // Reset forms on modal close
     $('#addMasterModal').on('hidden.bs.modal', function() {
         $('#amount_display').val('');
-        $('#amount_value').val('');
-    });
-    
-    $('#topupModal').on('hidden.bs.modal', function() {
-        $('#topup_amount_display').val('');
-        $('#topup_amount_value').val('');
+        $('#amount_value').val('0');
+        $('#copied_budget_ids').val('');
+        $('#amount_copy_hint').html('Klik <strong>Copy Total Pengajuan</strong> agar clop dengan total anggaran bulan terpilih.');
+        $('#has_carryover').prop('checked', false);
+        $('#carryover_field').hide();
+        $('#carryover_display').val('');
+        $('#carryover_value').val('0');
+        $('#total_info').hide();
     });
 });
 

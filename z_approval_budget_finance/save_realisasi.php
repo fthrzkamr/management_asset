@@ -101,6 +101,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception('Budget tidak ditemukan atau belum disetujui Manager Finance!');
         }
 
+        // Cegah dobel-potong saldo: kalau budget ini sudah punya transaksi di sistem BKK/BKM
+        // (z_realisasi_ppx), jangan izinkan upload transfer sekaligus di sini juga.
+        $chk_bkk = mysqli_query($conn, "SELECT COUNT(*) as c FROM ppx_realisasi_detail2 WHERE id_budget = " . (int)$budget_id);
+        $row_bkk = $chk_bkk ? mysqli_fetch_assoc($chk_bkk) : ['c' => 0];
+        if ((int)$row_bkk['c'] > 0) {
+            throw new Exception('Budget ini sudah direalisasikan lewat sistem Transaksi Kas BKK/BKM per item. Silakan lanjutkan realisasi dari menu Realisasi Bulanan (BKK/BKM), jangan dari Upload Bukti Transfer ini, supaya saldo tidak terpotong dua kali.');
+        }
+
         $budget = mysqli_fetch_assoc($result);
         $current_remaining = floatval($budget['total_remaining']);
         $current_status = $budget['status'];

@@ -275,7 +275,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                 <i class="fas fa-file-invoice-dollar"></i> Detail Pengajuan PPX
                             </h3>
                             <ul class="breadcrumb">
-                                <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                                <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                                 <li class="breadcrumb-item"><a href="dashboard.php">Approval PPX Finance</a></li>
                                 <li class="breadcrumb-item active">Detail</li>
                             </ul>

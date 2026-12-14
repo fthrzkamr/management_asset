@@ -16,20 +16,44 @@ $auth->requirePermission('report_ppx', 'read');
 // Get parameters dari Dashboard Report PPX
 $filter_bulan = isset($_REQUEST['bulan']) ? $_REQUEST['bulan'] : date('m');
 $filter_tahun = isset($_REQUEST['tahun']) ? $_REQUEST['tahun'] : date('Y');
-$filter_cabang = isset($_REQUEST['cabang']) ? $_REQUEST['cabang'] : '';
+$filter_cabang = isset($_REQUEST['cabang']) ? trim($_REQUEST['cabang']) : '';
+$filter_tipe   = isset($_REQUEST['tipe_anggaran']) ? trim($_REQUEST['tipe_anggaran']) : '';
+$filter_status = isset($_REQUEST['status']) ? trim($_REQUEST['status']) : 'approved';
 $picked_ppx = isset($_POST['picked_ppx']) ? $_POST['picked_ppx'] : []; // Dari array Pick Checkbox
 
-$where_clauses = [
-    "mb.period_month = ?",
-    "mb.period_year = ?",
-    "mb.status NOT IN ('Leader', 'Kacab', 'Revisi', 'Ditolak')" // Hanya data approved minimum
-];
-$params = [$filter_bulan, $filter_tahun];
-$types = "ss";
+$where_clauses = ["mb.period_year = ?"];
+$params = [intval($filter_tahun)];
+$types = "i";
+
+if ($filter_bulan !== '' && $filter_bulan !== 'all') {
+    $where_clauses[] = "mb.period_month = ?";
+    $params[] = intval($filter_bulan);
+    $types .= "i";
+}
 
 if (!empty($filter_cabang)) {
     $where_clauses[] = "u.id_cabang = (SELECT id_cabang FROM master_cabang WHERE nama_cabang = ? LIMIT 1)";
     $params[] = $filter_cabang;
+    $types .= "s";
+}
+
+if ($filter_tipe === 'Anggaran Biasa') {
+    $where_clauses[] = "(mb.budget_type = 'biasa' OR mb.budget_type IS NULL)";
+} elseif ($filter_tipe === 'Anggaran Besar') {
+    $where_clauses[] = "mb.budget_type = 'besar'";
+} elseif (!empty($filter_tipe)) {
+    $where_clauses[] = "mb.tipe_anggaran = ?";
+    $params[] = $filter_tipe;
+    $types .= "s";
+}
+
+if ($filter_status === 'approved') {
+    $where_clauses[] = "mb.status IN ('Active', 'Aktif', 'Closed', 'Selesai', 'Archived', 'Finance (Realisasi)')";
+} elseif ($filter_status === 'pending') {
+    $where_clauses[] = "mb.status IN ('Draft', 'Pending', 'Kacab', 'Asmen', 'Asmen Finance', 'Manager', 'Manager Finance', 'Manager Operasional', 'Finance', 'Direktur')";
+} elseif ($filter_status !== 'all' && !empty($filter_status)) {
+    $where_clauses[] = "mb.status = ?";
+    $params[] = $filter_status;
     $types .= "s";
 }
 
@@ -55,7 +79,10 @@ $query = "SELECT
     mb.budget_name,
     mb.tipe_anggaran,
     mb.total_allocation,
+    mb.approved_allocation,
     mb.master_allocation,
+    mb.master_allocated,
+    COALESCE(mb.total_used, 0) as total_used,
     mb.total_remaining,
     mb.status,
     mb.created_at,
@@ -92,33 +119,31 @@ while ($budget = mysqli_fetch_assoc($result)) {
     $budget_ids[] = $budget['id_budget'];
 }
 
-if (empty($budgets)) {
-    die("Data budget tidak ditemukan pada periode/cabang ini");
-}
-
-$ids_string = implode(',', $budget_ids);
-// Get all items for these budgets
-$items_query = "SELECT 
-    d.*,
-    pbc.category_name,
-    pbc.category_code,
-    d.id_budget
-FROM ppx_monthly_budget_item_detail d
-LEFT JOIN ppx_budget_category pbc ON d.id_category = pbc.id_category
-WHERE d.id_budget IN ($ids_string)
-ORDER BY d.id_budget, pbc.category_name, d.id";
-
-$items_result = mysqli_query($conn, $items_query);
 $budget_items = [];
-if($items_result) {
-    while ($item = mysqli_fetch_assoc($items_result)) {
-        $id_budget = $item['id_budget'];
-        if (!isset($budget_items[$id_budget])) {
-            $budget_items[$id_budget] = [];
+if (!empty($budget_ids)) {
+    $ids_string = implode(',', array_map('intval', $budget_ids));
+    // Get all items for these budgets
+    $items_query = "SELECT 
+        d.*,
+        pbc.category_name,
+        pbc.category_code,
+        d.id_budget
+    FROM ppx_monthly_budget_item_detail d
+    LEFT JOIN ppx_budget_category pbc ON d.id_category = pbc.id_category
+    WHERE d.id_budget IN ($ids_string)
+    ORDER BY d.id_budget, pbc.category_name, d.id";
+
+    $items_result = mysqli_query($conn, $items_query);
+    if ($items_result) {
+        while ($item = mysqli_fetch_assoc($items_result)) {
+            $id_budget = $item['id_budget'];
+            if (!isset($budget_items[$id_budget])) {
+                $budget_items[$id_budget] = [];
+            }
+            $line_total = isset($item['total']) ? floatval($item['total']) : (intval($item['qty']) * floatval($item['harga_satuan']));
+            $item['line_total'] = $line_total;
+            $budget_items[$id_budget][] = $item;
         }
-        $line_total = isset($item['total']) ? floatval($item['total']) : (intval($item['qty']) * floatval($item['harga_satuan']));
-        $item['line_total'] = $line_total;
-        $budget_items[$id_budget][] = $item;
     }
 }
 
@@ -216,8 +241,8 @@ echo "\xEF\xBB\xBF";
     <!-- Title Section -->
     <div class="title-box">
         <h2>LAPORAN PENGAJUAN ANGGARAN PPX BULANAN</h2>
-        <p style="margin: 5px 0;"><strong>Periode Filter:</strong> <?= $month_names[intval($filter_bulan)] ?> <?= htmlspecialchars($filter_tahun) ?></p>
-        <p style="margin: 5px 0;"><strong>Cabang:</strong> <?= !empty($filter_cabang) ? htmlspecialchars($filter_cabang) : 'Semua Cabang' ?></p>
+        <p style="margin: 5px 0;"><strong>Periode Filter:</strong> <?= ($filter_bulan === 'all') ? 'Semua Bulan' : ($month_names[intval($filter_bulan)] ?? $filter_bulan) ?> <?= htmlspecialchars($filter_tahun) ?></p>
+        <p style="margin: 5px 0;"><strong>Cabang:</strong> <?= !empty($filter_cabang) ? htmlspecialchars($filter_cabang) : 'Semua Cabang' ?> | <strong>Tipe:</strong> <?= !empty($filter_tipe) ? htmlspecialchars($filter_tipe) : 'Semua Tipe' ?> | <strong>Status:</strong> <?= htmlspecialchars($filter_status) ?></p>
         <p style="margin: 5px 0;"><strong>Tanggal Export:</strong> <?= date('d/m/Y H:i') ?></p>
         <p style="margin: 5px 0;"><strong>Total Data:</strong> <?= count($budgets) ?> Budget</p>
     </div>
@@ -247,15 +272,18 @@ $total_used_sum = 0;
 $total_remaining_sum = 0;
 
 foreach ($budgets as $budget) {
-    $items = $budget_items[$budget['id_budget']] ?? [];
-    $total_used = 0;
-    foreach ($items as $item) {
-        $total_used += $item['line_total'];
-    }
-    
-    $total_allocation_sum += $budget['total_allocation'];
+    $base_alok = !empty($budget['approved_allocation']) && floatval($budget['approved_allocation']) > 0
+        ? floatval($budget['approved_allocation'])
+        : floatval($budget['total_allocation']);
+    $eff_alloc = (!empty($budget['master_id']) && floatval($budget['master_allocation'] ?? 0) > 0)
+        ? floatval($budget['master_allocation'])
+        : $base_alok;
+    $total_used = floatval($budget['total_used'] ?? 0);
+    $sisa_budget = $eff_alloc - $total_used;
+
+    $total_allocation_sum += $eff_alloc;
     $total_used_sum += $total_used;
-    $total_remaining_sum += ($budget['total_allocation'] - $total_used);
+    $total_remaining_sum += $sisa_budget;
 ?>
             <tr>
                 <td class="text-center"><?= $no++ ?></td>
@@ -265,9 +293,9 @@ foreach ($budgets as $budget) {
                 <td><?= htmlspecialchars($budget['creator_name']) ?></td>
                 <td><?= htmlspecialchars($budget['creator_divisi'] ?? '-') ?></td>
                 <td class="text-center"><?= $budget['status'] ?></td>
-                <td class="text-right"><?= number_format($budget['total_allocation'], 0, '', '') ?></td>
+                <td class="text-right"><?= number_format($eff_alloc, 0, '', '') ?></td>
                 <td class="text-right"><?= number_format($total_used, 0, '', '') ?></td>
-                <td class="text-right"><?= number_format($budget['total_allocation'] - $total_used, 0, '', '') ?></td>
+                <td class="text-right"><?= number_format($sisa_budget, 0, '', '') ?></td>
             </tr>
 <?php } ?>
             <tr class="total-row">
@@ -332,7 +360,7 @@ foreach ($budgets as $budget) {
     if ($grand_item_no == 1) {
 ?>
             <tr>
-                <td colspan="8" class="text-center"><em>Tidak ada rincian item</em></td>
+                <td colspan="11" class="text-center"><em>Tidak ada rincian item</em></td>
             </tr>
 <?php
     }

@@ -112,7 +112,7 @@ Daftar poin dari admin, sudah dicocokkan satu-satu ke kode yang ada sekarang (bu
 17. ✅ **Sudah (2026-11-23)** — Grafik batang tren pengeluaran harian (tanggal 1 s/d akhir bulan) ditambahkan di halaman detail realisasi, pakai Chart.js.
 18. ✅ **Sudah dibangun (2026-11-23), sebelumnya salah ditandai "sudah" padahal belum** — Ternyata fitur lama di Master Anggaran (radio Ya/Tidak saat bikin kolam dana) itu BEDA maksud dengan yang diminta di sini. Sudah dibangun fitur baru terpisah: card **"Review Pengajuan Per Cabang"** di `z_master_budget/dashboard.php` — pilih bulan/tahun → muncul semua pengajuan cabang periode itu → per baris ada radio Ya/Tidak:
     - **Ya** → nominal disetujui = persis nominal yang diajukan.
-    - **Tidak** → Vina isi nominal lain yang beneran disetujui atasan.
+    - **Tidak** → Vina isi nominal lain yang beneran disetujui atasan.w
     - Nominal pengajuan asli **tetap tersimpan** (kolom `total_allocation`, tidak diubah), nominal hasil review disimpan terpisah di kolom baru `approved_allocation` (+ `review_decision`, `reviewed_by`, `reviewed_at`).
     - Checklist "Pengajuan Bulanan Pending" (saat commit ke kolam dana Master Anggaran) sekarang otomatis pakai `approved_allocation` kalau sudah direview (bukan nominal pengajuan asli lagi) — jadi hasil review ini yang beneran jalan ke proses berikutnya (potong saldo master).
     - File baru: `z_master_budget/review_pengajuan_process.php`.

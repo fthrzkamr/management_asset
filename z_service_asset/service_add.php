@@ -184,7 +184,7 @@ while ($asset = mysqli_fetch_assoc($qAsset)) {
                             <h3 class="page-title h4 h3-md">Tambah Service Asset</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item">
                                     <a href="dashboard.php">Service Asset</a>
@@ -215,7 +215,7 @@ while ($asset = mysqli_fetch_assoc($qAsset)) {
                         <div>
                             <strong>Info:</strong> Hanya asset yang tidak sedang service yang dapat dipilih untuk service baru.
                             <!-- PERBAIKAN: Responsive text -->
-                            <br><small class="d-block d-sm-inline">⚠️ Kuning = Sedang service</small>
+                            <br><small class="d-block d-sm-inline">âš ï¸ Kuning = Sedang service</small>
                         </div>
                     </div>
                 </div>

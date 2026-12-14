@@ -108,10 +108,12 @@ $q_reals = mysqli_query($conn, "
 if ($q_reals) {
     while ($rl = mysqli_fetch_assoc($q_reals)) {
         $reals_by_item[$rl['id_detail_budget']][] = $rl;
-        if ($rl['status'] === 'Disetujui') {
-            $total_real_approved += (float)$rl['nominal_realisasi'];
-        } elseif ($rl['status'] === 'Menunggu Approval') {
-            $total_real_pending += (float)$rl['nominal_realisasi'];
+        if (($rl['delete_status'] ?? 'None') !== 'Approved') {
+            if ($rl['status'] === 'Disetujui') {
+                $total_real_approved += (float)$rl['nominal_realisasi'];
+            } elseif ($rl['status'] === 'Menunggu Approval') {
+                $total_real_pending += (float)$rl['nominal_realisasi'];
+            }
         }
     }
 }
@@ -119,7 +121,7 @@ if ($q_reals) {
 foreach ($items as $it) {
     $it_reals = $reals_by_item[$it['id']] ?? [];
     foreach ($it_reals as $r) {
-        if ($r['status'] === 'Disetujui') {
+        if ($r['status'] === 'Disetujui' && ($r['delete_status'] ?? 'None') !== 'Approved') {
             $items_realized_count++;
             break;
         }
@@ -378,8 +380,10 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                     $it_app = 0;
                                                     $it_pend = 0;
                                                     foreach ($it_reals as $r) {
-                                                        if ($r['status'] === 'Disetujui') $it_app += (float)$r['nominal_realisasi'];
-                                                        elseif ($r['status'] === 'Menunggu Approval') $it_pend += (float)$r['nominal_realisasi'];
+                                                        if (($r['delete_status'] ?? 'None') !== 'Approved') {
+                                                            if ($r['status'] === 'Disetujui') $it_app += (float)$r['nominal_realisasi'];
+                                                            elseif ($r['status'] === 'Menunggu Approval') $it_pend += (float)$r['nominal_realisasi'];
+                                                        }
                                                     }
                                                     $total_real_sum += $it_app;
 
@@ -409,7 +413,9 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                                                     : <span class="text-success font-weight-bold">Rp <?= number_format($rl['nominal_realisasi'], 0, ',', '.') ?></span>
                                                                                 </span>
                                                                                 <span>
-                                                                                    <?php if ($rl['status'] === 'Disetujui'): ?>
+                                                                                    <?php if (($rl['delete_status'] ?? 'None') === 'Approved'): ?>
+                                                                                        <span class="badge badge-secondary px-2"><i class="fas fa-ban"></i> Dibatalkan</span>
+                                                                                    <?php elseif ($rl['status'] === 'Disetujui'): ?>
                                                                                         <span class="badge badge-success px-2"><i class="fas fa-check"></i> Disetujui</span>
                                                                                     <?php elseif ($rl['status'] === 'Menunggu Approval'): ?>
                                                                                         <span class="badge badge-warning px-2"><i class="fas fa-clock"></i> Menunggu Asmen</span>

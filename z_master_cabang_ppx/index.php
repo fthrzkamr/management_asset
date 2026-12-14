@@ -10,6 +10,10 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
+if (!$auth->hasPermission('master_cabang', 'read') && !$auth->hasPermission('master_akun', 'read') && !$auth->isSuperAdmin()) {
+    header("Location: ../index.php");
+    exit();
+}
 
 $layout_dir = realpath(__DIR__ . '/../layouts');
 

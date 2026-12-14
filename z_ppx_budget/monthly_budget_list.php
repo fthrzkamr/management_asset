@@ -74,9 +74,14 @@ $query = "SELECT
     CONCAT(mb.period_year, '-', LPAD(mb.period_month, 2, '0')) as period,
     mb.budget_name,
     mb.total_allocation,
+    mb.approved_allocation,
+    mb.review_decision,
+    mb.master_id,
+    mb.master_allocation,
+    mb.master_allocated,
     mb.total_used,
     mb.total_remaining,
-    ROUND((mb.total_used / mb.total_allocation * 100), 2) as usage_percentage,
+    ROUND((mb.total_used / NULLIF(CASE WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation ELSE mb.total_allocation END, 0) * 100), 2) as usage_percentage,
     mb.status,
     mb.approved_by,
     mb.tipe_anggaran,
@@ -182,9 +187,21 @@ $error_msg = isset($_GET['error']) ? trim($_GET['error']) : '';
                                                 <tr>
                                                     <td data-order="<?= $row['period'] ?>"><?= date('F Y', strtotime($row['period'] . '-01')) ?></td>
                                                     <td><?= htmlspecialchars($row['budget_name']) ?></td>
-                                                    <td>Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></td>
+                                                    <?php
+                                                        $eff_alok = (!empty($row['master_id']) && (float)($row['master_allocation'] ?? 0) > 0)
+                                                            ? (float)$row['master_allocation']
+                                                            : (float)$row['total_allocation'];
+                                                        $is_bertahap_list = !empty($row['master_id']) && (float)($row['master_allocation'] ?? 0) > 0
+                                                            && ((int)($row['master_allocated'] ?? 0) === 0 || (float)$row['master_allocation'] < ((float)$row['total_allocation'] - 0.01));
+                                                    ?>
+                                                    <td>
+                                                        Rp <?= number_format($eff_alok, 0, ',', '.') ?>
+                                                        <?php if ($is_bertahap_list): ?>
+                                                            <br><small class="text-warning">Bertahap / Pagu Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
+                                                        <?php endif; ?>
+                                                    </td>
                                                     <td class="text-danger">Rp <?= number_format($row['total_used'], 0, ',', '.') ?></td>
-                                                    <td class="text-success">Rp <?= number_format($row['total_remaining'], 0, ',', '.') ?></td>
+                                                    <td class="<?= $row['total_remaining'] < 0 ? 'text-danger' : 'text-success' ?>">Rp <?= number_format($row['total_remaining'], 0, ',', '.') ?></td>
                                                     <td>
                                                         <?php
                                                         $status_class_map = [

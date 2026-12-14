@@ -91,7 +91,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                             <td><?= htmlspecialchars($row['creator_name']) ?></td>
                             <td><?= htmlspecialchars($row['creator_cabang']) ?></td>
                             <td><?= date('d/m/Y',strtotime($row['created_at'])) ?></td>
-                            <td><a href="process_approve.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-primary"><i class="fas fa-check"></i> Proses</a></td>
+                            <td><a href="detail.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-outline-info font-weight-bold" title="Lihat Detail & Proses"><i class="fas fa-eye mr-1"></i> Detail</a></td>
                         </tr>
                         <?php endwhile; ?>
                         </tbody>
@@ -113,7 +113,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agu
                                 <td><?= htmlspecialchars($row['creator_name']) ?></td>
                                 <td><?= htmlspecialchars($row['creator_cabang']) ?></td>
                                 <td><?= date('d/m/Y',strtotime($row['created_at'])) ?></td>
-                                <td><a href="process_approve.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-success"><i class="fas fa-check"></i> Proses</a></td>
+                                <td><a href="detail.php?id=<?= $row['id_budget'] ?>" class="btn btn-sm btn-outline-info font-weight-bold" title="Lihat Detail & Proses"><i class="fas fa-eye mr-1"></i> Detail</a></td>
                             </tr>
                             <?php endwhile; ?>
                             </tbody>

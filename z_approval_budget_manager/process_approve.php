@@ -66,36 +66,10 @@ $items_result = mysqli_stmt_get_result($stmt_items);
 $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 
                 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
-// Handle GET langsung (dari tombol di dashboard/detail)
-if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
-    $action = $_GET['action'];
-    $reject_reason = trim($_GET['reject_reason'] ?? '');
-
-    if ($action === 'approve') {
-        $next_status = $helper->getNextStatusFrom('Manager Finance', $budget['creator_id_cabang'], $budget['creator_id_divisi']);
-        $stmt_u = mysqli_prepare($conn, "UPDATE ppx_monthly_budget SET status=?, approved_by=?, approved_at=NOW() WHERE id_budget=? AND status='Manager Finance'");
-        mysqli_stmt_bind_param($stmt_u, 'sii', $next_status, $_SESSION['id_user'], $id_budget);
-        if (mysqli_stmt_execute($stmt_u) && mysqli_stmt_affected_rows($stmt_u) > 0) {
-            $_SESSION['success'] = 'Anggaran berhasil disetujui!';
-        } else {
-            $_SESSION['error'] = 'Gagal menyetujui anggaran: ' . mysqli_error($conn);
-        }
-        header("Location: dashboard.php");
-        exit();
-
-    } elseif ($action === 'reject' && !empty($reject_reason)) {
-        $combined_notes = trim($budget['notes'] ?? '') . "\n\nDitolak: " . $reject_reason;
-        $stmt_u = mysqli_prepare($conn, "UPDATE ppx_monthly_budget SET status='Rejected', approved_by=?, approved_at=NOW(), notes=? WHERE id_budget=? AND status='Manager Finance'");
-        mysqli_stmt_bind_param($stmt_u, 'isi', $_SESSION['id_user'], $combined_notes, $id_budget);
-        if (mysqli_stmt_execute($stmt_u) && mysqli_stmt_affected_rows($stmt_u) > 0) {
-            $_SESSION['success'] = 'Anggaran berhasil ditolak.';
-        } else {
-            $_SESSION['error'] = 'Gagal menolak anggaran: ' . mysqli_error($conn);
-        }
-        header("Location: dashboard.php");
-        exit();
-    }
-    // Jika GET action=reject tapi tanpa reason, jatuh ke tampilkan form di bawah
+// Semua proses approval Manager Finance wajib melalui halaman Detail
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    header("Location: detail.php?id=" . (int)$id_budget);
+    exit();
 }
 
 // Handle POST untuk approval/rejection

@@ -8,7 +8,7 @@ if (!$auth->isLoggedIn()) {
     header("Location: ../login.php");
     exit();
 }
-$auth->requirePermission('master_budget', 'read');
+$auth->requirePermission('acc_jurnal', 'read');
 
 init_acc_fase3_db($conn);
 
@@ -97,7 +97,7 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Buku Besar (General Ledger) – Accounting PT DFM</title>
+    <title>Buku Besar (General Ledger) â€“ Accounting PT DFM</title>
     <link rel="icon" href="../assets/img/dua.png" type="image/png">
     <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
     <?php
@@ -132,7 +132,7 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
                             <i class="fas fa-layer-group text-info mr-2"></i> Buku Besar Akun (General Ledger)
                         </h3>
                         <ul class="breadcrumb bg-transparent p-0 mb-0">
-                            <li class="breadcrumb-item"><a href="../dashboard.php">Dashboard</a></li>
+                            <li class="breadcrumb-item"><a href="../index.php">Dashboard</a></li>
                             <li class="breadcrumb-item"><a href="index.php">Jurnal Umum</a></li>
                             <li class="breadcrumb-item active">Buku Besar</li>
                         </ul>
@@ -219,7 +219,7 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
                         </small>
                     </div>
                     <span class="badge badge-light border text-muted">
-                        Periode: <?= date('d M Y', strtotime($start_date)) ?> – <?= date('d M Y', strtotime($end_date)) ?>
+                        Periode: <?= date('d M Y', strtotime($start_date)) ?> â€“ <?= date('d M Y', strtotime($end_date)) ?>
                     </span>
                 </div>
                 <div class="card-body p-0">
@@ -242,8 +242,8 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
                                 <tr style="background: #f8fafc; font-weight: 700;">
                                     <td><?= date('d/m/Y', strtotime($start_date)) ?></td>
                                     <td colspan="4" class="text-muted font-italic">Saldo Awal Sebelum Periode Ini</td>
-                                    <td class="text-right">–</td>
-                                    <td class="text-right">–</td>
+                                    <td class="text-right">â€“</td>
+                                    <td class="text-right">â€“</td>
                                     <td class="text-right text-dark">Rp <?= number_format($saldo_awal, 0, ',', '.') ?></td>
                                 </tr>
 
@@ -266,7 +266,7 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
                                             </a>
                                         </td>
                                         <td><span class="badge badge-light border"><?= htmlspecialchars($lr['tipe_jurnal']) ?></span></td>
-                                        <td><?= htmlspecialchars($lr['referensi_no'] ?: '–') ?></td>
+                                        <td><?= htmlspecialchars($lr['referensi_no'] ?: 'â€“') ?></td>
                                         <td>
                                             <?= htmlspecialchars($lr['header_ket']) ?>
                                             <?php if (!empty($lr['memo'])): ?>
@@ -274,10 +274,10 @@ $saldo_akhir = $selected_coa ? ($is_normal_debit ? ($saldo_awal + $total_debit_p
                                             <?php endif; ?>
                                         </td>
                                         <td class="text-right font-weight-bold text-info">
-                                            <?= ($deb > 0) ? number_format($deb, 0, ',', '.') : '–' ?>
+                                            <?= ($deb > 0) ? number_format($deb, 0, ',', '.') : 'â€“' ?>
                                         </td>
                                         <td class="text-right font-weight-bold text-primary">
-                                            <?= ($kred > 0) ? number_format($kred, 0, ',', '.') : '–' ?>
+                                            <?= ($kred > 0) ? number_format($kred, 0, ',', '.') : 'â€“' ?>
                                         </td>
                                         <td class="text-right font-weight-bold text-dark">
                                             Rp <?= number_format((float)$lr['running_balance'], 0, ',', '.') ?>

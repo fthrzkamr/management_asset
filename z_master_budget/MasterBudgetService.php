@@ -479,4 +479,157 @@ class MasterBudgetService {
         $stmt->close();
         return false;
     }
+
+    /**
+     * Alokasikan dana dari satu Master Budget ke daftar ppx_monthly_budget terpilih
+     * (mendukung alokasi penuh maupun bertahap dalam satu transaksi atomik).
+     *
+     * @param string $master_id
+     * @param array  $budget_ids
+     * @param array  $amounts_map [id_budget => nominal]
+     * @param int    $user_id
+     * @param string $created_by
+     * @param string $note_context
+     * @return array ['success' => bool, 'message' => string, 'total_allocated' => float, 'count' => int]
+     */
+    public function allocateToMonthlyBudgets($master_id, $budget_ids, $amounts_map, $user_id, $created_by, $note_context = 'Alokasi dana pusat ke cabang') {
+        $master_id = trim((string)$master_id);
+        $safe_ids = array_values(array_unique(array_filter(array_map('intval', (array)$budget_ids), fn($id) => $id > 0)));
+        if (empty($master_id) || empty($safe_ids)) {
+            return ['success' => false, 'message' => 'Master ID atau pilihan anggaran cabang tidak valid.', 'total_allocated' => 0, 'count' => 0];
+        }
+
+        $in_ids = implode(',', $safe_ids);
+        $this->conn->begin_transaction();
+        try {
+            // 1. Lock row master_budget
+            $stmt_mb = $this->conn->prepare("SELECT amount_out, balance FROM master_budget WHERE master_id = ? FOR UPDATE");
+            $stmt_mb->bind_param("s", $master_id);
+            $stmt_mb->execute();
+            $res_mb = $stmt_mb->get_result();
+            $mb_row = $res_mb ? $res_mb->fetch_assoc() : null;
+            $stmt_mb->close();
+
+            if (!$mb_row) {
+                throw new Exception("Master Budget {$master_id} tidak ditemukan.");
+            }
+            $balance_before = floatval($mb_row['balance']);
+            $current_out    = floatval($mb_row['amount_out']);
+
+            // 2. Lock row ppx_monthly_budget terpilih
+            $sql_pb = "SELECT id_budget, total_allocation, approved_allocation, master_allocation, master_id, budget_name
+                       FROM ppx_monthly_budget
+                       WHERE id_budget IN ($in_ids)
+                         AND master_allocated = 0
+                         AND status NOT IN ('Draft', 'Rejected', 'Closed')
+                       FOR UPDATE";
+            $res_pb = $this->conn->query($sql_pb);
+            if (!$res_pb) {
+                throw new Exception("Gagal membaca pengajuan cabang: " . $this->conn->error);
+            }
+
+            $items_to_commit = [];
+            $totalToDeduct   = 0.0;
+            while ($r = $res_pb->fetch_assoc()) {
+                $bId       = (int)$r['id_budget'];
+                $target    = floatval($r['total_allocation']);
+                $already   = !empty($r['master_id']) ? floatval($r['master_allocation'] ?? 0) : 0.0;
+                $remaining = max(0.0, $target - $already);
+                if ($remaining <= 0) continue;
+
+                $user_alloc = isset($amounts_map[$bId]) ? floatval($amounts_map[$bId]) : $remaining;
+                $alloc      = min($user_alloc, $remaining);
+                if ($alloc <= 0) continue;
+
+                $items_to_commit[] = [
+                    'id_budget' => $bId,
+                    'alloc'     => $alloc,
+                    'target'    => $target,
+                    'already'   => $already,
+                    'master_id' => $r['master_id'],
+                ];
+                $totalToDeduct += $alloc;
+            }
+
+            if (empty($items_to_commit) || $totalToDeduct <= 0) {
+                throw new Exception("Tidak ada pengajuan valid yang dipilih atau nominal alokasi bernilai 0.");
+            }
+
+            if ($balance_before < $totalToDeduct) {
+                throw new Exception(
+                    "Saldo {$master_id} tidak cukup. Tersedia: Rp " . number_format($balance_before, 0, ',', '.') .
+                    ", Dibutuhkan: Rp " . number_format($totalToDeduct, 0, ',', '.')
+                );
+            }
+
+            // 3. Potong saldo master_budget & tulis audit log
+            $new_amount_out = $current_out + $totalToDeduct;
+            $new_balance    = $balance_before - $totalToDeduct;
+            $stmt_upm = $this->conn->prepare("UPDATE master_budget SET amount_out = ?, balance = ?, updated_at = NOW() WHERE master_id = ?");
+            $stmt_upm->bind_param("dds", $new_amount_out, $new_balance, $master_id);
+            $stmt_upm->execute();
+            $stmt_upm->close();
+
+            $ref_id = 'ALLOC-' . date('YmdHis');
+            $log_note = "{$note_context} (" . count($items_to_commit) . " cabang)";
+            $stmt_log = $this->conn->prepare(
+                "INSERT INTO master_budget_log (master_id, reference_type, reference_id, amount, type, balance_before, balance_after, note, created_by)
+                 VALUES (?, 'MONTHLY_ALLOCATION_COMMIT', ?, ?, 'OUT', ?, ?, ?, ?)"
+            );
+            $stmt_log->bind_param("ssdddss", $master_id, $ref_id, $totalToDeduct, $balance_before, $new_balance, $log_note, $created_by);
+            $stmt_log->execute();
+            $stmt_log->close();
+
+            // 4. Update ppx_monthly_budget (akumulasi alokasi, sisa dana cair aktual, & aktifkan status)
+            $now = date('Y-m-d H:i:s');
+            $stmt_upd = $this->conn->prepare(
+                "UPDATE ppx_monthly_budget
+                 SET master_allocation = ?,
+                     master_allocated = ?,
+                     master_id = ?,
+                     total_remaining = ? - total_used,
+                     status = CASE WHEN status IN ('Pending', 'Finance (Realisasi)') THEN 'Active' ELSE status END,
+                     committed_at = ?,
+                     committed_by = ?
+                 WHERE id_budget = ?"
+            );
+
+            $count_done = 0;
+            $count_partial = 0;
+            foreach ($items_to_commit as $item) {
+                $new_alloc = $item['already'] + $item['alloc'];
+                $is_done   = ($new_alloc >= ($item['target'] - 0.01)) ? 1 : 0;
+                if ($is_done) $count_done++; else $count_partial++;
+
+                $cur_mid = trim((string)($item['master_id'] ?? ''));
+                if ($cur_mid === '') {
+                    $upd_mid = $master_id;
+                } else {
+                    $parts = array_map('trim', explode(',', $cur_mid));
+                    if (!in_array($master_id, $parts, true)) {
+                        $parts[] = $master_id;
+                    }
+                    $upd_mid = implode(', ', $parts);
+                }
+
+                $stmt_upd->bind_param("disdsii", $new_alloc, $is_done, $upd_mid, $new_alloc, $now, $user_id, $item['id_budget']);
+                if (!$stmt_upd->execute()) {
+                    throw new Exception("Gagal update alokasi cabang: " . $this->conn->error);
+                }
+            }
+            $stmt_upd->close();
+
+            $this->conn->commit();
+
+            $msg = 'Berhasil menyalurkan Rp ' . number_format($totalToDeduct, 0, ',', '.') . ' dari ' . $master_id . ' ke ' . count($items_to_commit) . ' cabang';
+            if ($count_partial > 0) {
+                $msg .= " ({$count_done} lunas penuh, {$count_partial} bertahap)";
+            }
+
+            return ['success' => true, 'message' => $msg, 'total_allocated' => $totalToDeduct, 'count' => count($items_to_commit)];
+        } catch (Exception $e) {
+            $this->conn->rollback();
+            return ['success' => false, 'message' => $e->getMessage(), 'total_allocated' => 0, 'count' => 0];
+        }
+    }
 }

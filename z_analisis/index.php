@@ -85,7 +85,6 @@ $acq_config = [
 ?>
 <!DOCTYPE html>
 <html lang="en">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <body>
     <div class="main-wrapper">
         <?php include '../layouts/navbar.php'; ?>
@@ -363,12 +362,8 @@ $acq_config = [
             </div>
 
             <?php include '../layouts/footer.php'; ?>
-        </div>
-    </div>
-</div>
 
-<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
 $(document).ready(function() {
     $('.view-detail').on('click', function() {

@@ -18,17 +18,6 @@ if (!$auth->canManageCategory()) {
     exit();
 }
 
-if (!isset($_SESSION['id_user'])) {
-    header("Location: ../login.php");
-    exit();
-}
-
-$allowed_roles = ['manag_finance', 'super_admin'];
-if (!in_array($_SESSION['jabatan'], $allowed_roles)) {
-    header("Location: ../index.php");
-    exit();
-}
-
 // TODO: Process update kategori
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id_category = intval($_POST['id_category']);

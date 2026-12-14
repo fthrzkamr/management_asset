@@ -112,6 +112,11 @@ if ($action === 'save') {
 
 // ── TOGGLE STATUS ──────────────────────────────────────────────────────────
 if ($action === 'toggle_status') {
+    if (!$auth->hasPermission('master_akun', 'update') && !$is_admin) {
+        $_SESSION['error'] = 'Anda tidak memiliki hak akses untuk mengubah status akun COA.';
+        header("Location: index.php");
+        exit();
+    }
     $id_coa = (int)($_GET['id'] ?? 0);
     $q = mysqli_query($conn, "SELECT id_coa, kode_akun, nama_akun, status FROM acc_coa WHERE id_coa = $id_coa LIMIT 1");
     if ($q && $r = mysqli_fetch_assoc($q)) {

@@ -18,17 +18,6 @@ if (!$auth->canManageCategory()) {
     exit();
 }
 
-if (!isset($_SESSION['id_user'])) {
-    header("Location: ../login.php");
-    exit();
-}
-
-$allowed_roles = ['manag_finance', 'super_admin'];
-if (!in_array($_SESSION['jabatan'], $allowed_roles)) {
-    header("Location: ../index.php");
-    exit();
-}
-
 // TODO: Toggle kategori active/inactive
 $id_category = isset($_GET['id']) ? intval($_GET['id']) : 0;
 $action = isset($_GET['action']) ? $_GET['action'] : '';

@@ -9,6 +9,17 @@ if (!$auth->isLoggedIn()) {
     exit();
 }
 
+$canPrintRealisasi = $auth->isSuperAdmin()
+    || $auth->hasPermission('realisasi_ppx', 'read')
+    || $auth->hasPermission('approval_realisasi_asmen', 'read')
+    || $auth->hasPermission('approval_realisasi_asmen', 'approve')
+    || $auth->hasPermission('approval_budget_finance', 'read')
+    || $auth->hasPermission('approval_budget_finance', 'approve')
+    || $auth->hasPermission('report_ppx', 'read');
+if (!$canPrintRealisasi) {
+    $auth->requirePermission('realisasi_ppx', 'read');
+}
+
 $id_real_detail = (int)($_GET['id'] ?? 0);
 $no_realisasi   = trim($_GET['no'] ?? '');
 
@@ -46,7 +57,7 @@ if (!empty($no_trx)) {
         SELECT rd.*, mbd.rincian, mbd.satuan, bc.category_name
         FROM ppx_realisasi_detail2 rd
         LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
-        LEFT JOIN ppx_budget_category bc ON mbd.id_category = bc.id_category
+        LEFT JOIN ppx_budget_category bc ON COALESCE(mbd.id_category, rd.id_category_non_budget) = bc.id_category
         WHERE rd.no_realisasi = '" . mysqli_real_escape_string($conn, $no_trx) . "'
         ORDER BY rd.id_real_detail ASC
     ");
@@ -55,7 +66,7 @@ if (!empty($no_trx)) {
         SELECT rd.*, mbd.rincian, mbd.satuan, bc.category_name
         FROM ppx_realisasi_detail2 rd
         LEFT JOIN ppx_monthly_budget_item_detail mbd ON rd.id_detail_budget = mbd.id
-        LEFT JOIN ppx_budget_category bc ON mbd.id_category = bc.id_category
+        LEFT JOIN ppx_budget_category bc ON COALESCE(mbd.id_category, rd.id_category_non_budget) = bc.id_category
         WHERE rd.id_real_detail = $id_real_detail
     ");
 }
@@ -75,25 +86,25 @@ function terbilang($angka) {
     $terbilang = '';
 
     if ($angka < 12) {
-        $terbilang = ' ' . $baca[$angka];
+        $terbilang = ' ' . $baca[(int)$angka];
     } elseif ($angka < 20) {
-        $terbilang = terbilang($angka - 10) . ' Belas';
+        $terbilang = terbilang($angka - 10) . ' Belas ';
     } elseif ($angka < 100) {
-        $terbilang = terbilang((int)($angka / 10)) . ' Puluh' . terbilang($angka % 10);
+        $terbilang = terbilang((int)($angka / 10)) . ' Puluh ' . terbilang($angka % 10);
     } elseif ($angka < 200) {
-        $terbilang = ' Seratus' . terbilang($angka - 100);
+        $terbilang = ' Seratus ' . terbilang($angka - 100);
     } elseif ($angka < 1000) {
-        $terbilang = terbilang((int)($angka / 100)) . ' Ratus' . terbilang($angka % 100);
+        $terbilang = terbilang((int)($angka / 100)) . ' Ratus ' . terbilang($angka % 100);
     } elseif ($angka < 2000) {
-        $terbilang = ' Seribu' . terbilang($angka - 1000);
+        $terbilang = ' Seribu ' . terbilang($angka - 1000);
     } elseif ($angka < 1000000) {
-        $terbilang = terbilang((int)($angka / 1000)) . ' Ribu' . terbilang($angka % 1000);
+        $terbilang = terbilang((int)($angka / 1000)) . ' Ribu ' . terbilang($angka % 1000);
     } elseif ($angka < 1000000000) {
-        $terbilang = terbilang((int)($angka / 1000000)) . ' Juta' . terbilang($angka % 1000000);
+        $terbilang = terbilang((int)($angka / 1000000)) . ' Juta ' . terbilang($angka % 1000000);
     } elseif ($angka < 1000000000000) {
-        $terbilang = terbilang((int)($angka / 1000000000)) . ' Miliar' . terbilang($angka % 1000000000);
+        $terbilang = terbilang((int)($angka / 1000000000)) . ' Miliar ' . terbilang($angka % 1000000000);
     }
-    return trim($terbilang);
+    return trim(preg_replace('/\s+/', ' ', $terbilang));
 }
 
 $bulan_names = [1=>'Januari',2=>'Februari',3=>'Maret',4=>'April',5=>'Mei',6=>'Juni',7=>'Juli',8=>'Agustus',9=>'September',10=>'Oktober',11=>'November',12=>'Desember'];
@@ -247,9 +258,30 @@ $tgl_indo    = date('d', $tgl_obj) . ' ' . $bulan_names[(int)date('m', $tgl_obj)
 </head>
 <body>
 
+<?php
+$from_param = trim($_GET['from'] ?? '');
+$referer    = $_SERVER['HTTP_REFERER'] ?? '';
+
+if ($from_param === 'approval_asmen' || strpos($referer, 'z_approval_realisasi_asmen') !== false) {
+    $back_url   = '../z_approval_realisasi_asmen/dashboard.php';
+    $back_label = 'Kembali ke Approval Realisasi';
+} elseif ($from_param === 'approval_finance' || strpos($referer, 'z_approval_budget_finance') !== false) {
+    $back_url   = '../z_approval_budget_finance/detail.php?id=' . (int)$header_tr['id_budget'];
+    $back_label = 'Kembali ke Detail Approval Finance';
+} elseif ($from_param === 'jurnal' || strpos($referer, 'z_acc_jurnal') !== false) {
+    $back_url   = '../z_acc_jurnal/index.php';
+    $back_label = 'Kembali ke Jurnal';
+} elseif (!$auth->hasPermission('realisasi_ppx', 'read') && ($auth->hasPermission('approval_realisasi_asmen', 'approve') || $auth->hasPermission('approval_realisasi_asmen', 'read'))) {
+    $back_url   = '../z_approval_realisasi_asmen/dashboard.php';
+    $back_label = 'Kembali ke Approval Realisasi';
+} else {
+    $back_url   = 'detail.php?id_budget=' . (int)$header_tr['id_budget'];
+    $back_label = 'Kembali ke Detail Realisasi';
+}
+?>
 <div class="btn-bar">
-    <a href="detail.php?id_budget=<?= $header_tr['id_budget'] ?>" class="btn-act btn-back">
-        <i class="fas fa-arrow-left"></i> Kembali ke Detail Realisasi
+    <a href="<?= htmlspecialchars($back_url) ?>" class="btn-act btn-back" onclick="if (window.opener && !window.opener.closed && window.history.length <= 1) { window.close(); return false; }">
+        <i class="fas fa-arrow-left"></i> <?= htmlspecialchars($back_label) ?>
     </a>
     <button onclick="window.print()" class="btn-act btn-print">
         <i class="fas fa-print"></i> Cetak / Simpan PDF
@@ -320,16 +352,20 @@ $tgl_indo    = date('d', $tgl_obj) . ' ' . $bulan_names[(int)date('m', $tgl_obj)
         <tbody>
             <?php foreach ($items as $i => $row): 
                 $nom_line = $is_bkm ? (float)($row['uang_kembali'] ?: $row['nominal_realisasi']) : (float)$row['nominal_realisasi'];
+                $clean_catatan = trim((string)preg_replace('/\s*\[Nota susulan diunggah [^\]]+\]/', '', (string)($row['catatan'] ?? '')));
+                $ket_tampil = $clean_catatan !== '' ? $clean_catatan : ($header_tr['keperluan'] ?: '—');
             ?>
             <tr>
                 <td style="text-align: center;"><?= $i + 1 ?></td>
                 <td>
-                    <strong><?= htmlspecialchars($row['rincian'] ?: 'Item Operasional') ?></strong>
+                    <strong><?= htmlspecialchars($row['rincian'] ?: (!empty($row['bkm_kategori']) ? 'Kategori: ' . $row['bkm_kategori'] : (((int)$row['id_detail_budget'] === 0 && !$is_bkm) ? 'Di Luar Anggaran (Non-Budget)' : 'Item Operasional'))) ?></strong>
                     <?php if (!empty($row['category_name'])): ?>
                         <br><small style="color:#64748b;"><?= htmlspecialchars($row['category_name']) ?></small>
+                    <?php elseif (!empty($row['bkm_kategori'])): ?>
+                        <br><small style="color:#047857;">Penerimaan Kas (BKM) — <?= htmlspecialchars($row['bkm_kategori']) ?><?= !empty($row['no_ppx_ref']) ? ' (Ref PPX: ' . htmlspecialchars($row['no_ppx_ref']) . ')' : '' ?></small>
                     <?php endif; ?>
                 </td>
-                <td><?= htmlspecialchars($row['catatan'] ?: ($header_tr['keperluan'] ?: '—')) ?></td>
+                <td><?= htmlspecialchars($ket_tampil) ?></td>
                 <td style="text-align: right; font-weight: 700;">
                     Rp <?= number_format($nom_line, 0, ',', '.') ?>
                 </td>

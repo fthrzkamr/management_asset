@@ -64,7 +64,7 @@ $service = mysqli_fetch_assoc($query);
                             <h3 class="page-title">Selesaikan Service</h3>
                             <ul class="breadcrumb">
                                 <li class="breadcrumb-item">
-                                    <a href="../dashboard.php">Dashboard</a>
+                                    <a href="../index.php">Dashboard</a>
                                 </li>
                                 <li class="breadcrumb-item">
                                     <a href="dashboard.php">Service Asset</a>

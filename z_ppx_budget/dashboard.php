@@ -42,25 +42,33 @@ $budget_query = "SELECT
     mb.status,
     mb.created_at,
     mb.file_excel,
+    mb.total_allocation,
+    mb.master_id,
+    mb.master_allocation as raw_master_allocation,
+    mb.master_allocated,
     u.nama_user as creator_name,
     u.departemen,
     u.divisi,
     mc.nama_cabang,
-    SUM(mbi.allocation) as master_allocation,
-    SUM(mbi.remaining) as total_remaining,
-    SUM(mbi.allocation - mbi.remaining) as total_used,
+    CASE
+        WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation
+        ELSE mb.total_allocation
+    END as master_allocation,
+    (CASE
+        WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation
+        ELSE mb.total_allocation
+    END - COALESCE(mb.total_used, 0)) as total_remaining,
+    COALESCE(mb.total_used, 0) as total_used,
     CASE 
-        WHEN SUM(mbi.allocation) > 0 
-        THEN ROUND((SUM(mbi.allocation - mbi.remaining) / SUM(mbi.allocation) * 100), 2)
+        WHEN (CASE WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation ELSE mb.total_allocation END) > 0 
+        THEN ROUND((COALESCE(mb.total_used, 0) / (CASE WHEN mb.master_id IS NOT NULL AND mb.master_id <> '' AND mb.master_allocation > 0 THEN mb.master_allocation ELSE mb.total_allocation END) * 100), 2)
         ELSE 0 
     END as usage_percentage
 FROM ppx_monthly_budget mb
 LEFT JOIN user_dfm u ON mb.created_by = u.id_user
 LEFT JOIN divisi creator_div_name ON u.divisi = creator_div_name.id_divisi
 LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
-LEFT JOIN ppx_monthly_budget_item mbi ON mb.id_budget = mbi.id_budget
 WHERE $where_conditions
-GROUP BY mb.id_budget, mb.period_year, mb.period_month, mb.budget_name, mb.status, mb.created_at, mb.file_excel, u.nama_user, u.departemen, u.divisi, mc.nama_cabang
 ORDER BY mb.period_year DESC, mb.period_month DESC";
 
 $budget_result = mysqli_query($conn, $budget_query);
@@ -209,9 +217,16 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                     </h5>
                                     <small><?= htmlspecialchars($budget['budget_name']) ?> | PIC: <?= htmlspecialchars($budget['creator_name']) ?> | Cabang: <?= htmlspecialchars($budget['nama_cabang'] ?? '-') ?></small>
                                 </div>
+                                <?php
+                                    $is_bertahap_card = !empty($budget['master_id']) && (float)($budget['raw_master_allocation'] ?? 0) > 0
+                                        && ((int)($budget['master_allocated'] ?? 0) === 0 || (float)$budget['raw_master_allocation'] < ((float)$budget['total_allocation'] - 0.01));
+                                ?>
                                 <div class="text-right">
                                     <div class="mb-1">
                                         <strong>Rp <?= number_format($budget['master_allocation'], 0, ',', '.') ?></strong>
+                                        <?php if ($is_bertahap_card): ?>
+                                            <small class="d-block" style="opacity:.9;">Dana Cair (Bertahap) / Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                        <?php endif; ?>
                                     </div>
                                     <small>Sisa: Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></small>
                                     <br>
@@ -243,8 +258,13 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                             <div class="budget-body" id="body-<?= $budget['id_budget'] ?>">
                                 <div class="row mb-3">
                                     <div class="col-md-4">
-                                        <small class="text-muted">Total Alokasi</small>
-                                        <h5 class="text-primary">Rp <?= number_format($budget['master_allocation'], 0, ',', '.') ?></h5>
+                                        <small class="text-muted"><?= $is_bertahap_card ? 'Dana Cair (Bertahap)' : 'Total Alokasi' ?></small>
+                                        <h5 class="text-primary">
+                                            Rp <?= number_format($budget['master_allocation'], 0, ',', '.') ?>
+                                            <?php if ($is_bertahap_card): ?>
+                                                <small class="d-block text-muted font-weight-normal">dari Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                            <?php endif; ?>
+                                        </h5>
                                     </div>
                                     <div class="col-md-4">
                                         <small class="text-muted">Terpakai</small>
@@ -252,7 +272,7 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                     </div>
                                     <div class="col-md-4">
                                         <small class="text-muted">Sisa</small>
-                                        <h5 class="text-success">Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></h5>
+                                        <h5 class="<?= $budget['total_remaining'] < 0 ? 'text-danger' : 'text-success' ?>">Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></h5>
                                     </div>
                                 </div>
                                 
@@ -298,13 +318,13 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                     mbi.id_budget_item,
                                     mbi.id_category,
                                     mbi.allocation,
-                                    (mbi.allocation - mbi.remaining) as used_amount,
-                                    mbi.remaining,
+                                    COALESCE(mbi.used_amount, 0) as used_amount,
+                                    (mbi.allocation - COALESCE(mbi.used_amount, 0)) as remaining,
                                     bc.category_name,
                                     bc.category_code,
                                     CASE 
                                         WHEN mbi.allocation > 0 
-                                        THEN ROUND(((mbi.allocation - mbi.remaining) / mbi.allocation * 100), 2)
+                                        THEN ROUND((COALESCE(mbi.used_amount, 0) / mbi.allocation * 100), 2)
                                         ELSE 0 
                                     END as usage_percentage
                                 FROM ppx_monthly_budget_item mbi
@@ -343,7 +363,7 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                                     </td>
                                                     <td><small>Rp <?= number_format($item['allocation'], 0, ',', '.') ?></small></td>
                                                     <td><small class="text-danger">Rp <?= number_format($item['used_amount'], 0, ',', '.') ?></small></td>
-                                                    <td><small class="text-success">Rp <?= number_format($item['remaining'], 0, ',', '.') ?></small></td>
+                                                    <td><small class="<?= $item['remaining'] < 0 ? 'text-danger' : 'text-success' ?>">Rp <?= number_format($item['remaining'], 0, ',', '.') ?></small></td>
                                                     <td>
                                                         <div class="progress progress-sm">
                                                             <div class="progress-bar <?= $item['usage_percentage'] > 80 ? 'bg-danger' : 'bg-info' ?>" 
@@ -417,7 +437,6 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
 </div>
 
 
-<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 <script>
 function toggleBudget(budgetId) {
     const body = document.getElementById('body-' + budgetId);

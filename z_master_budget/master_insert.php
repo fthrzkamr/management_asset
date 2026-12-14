@@ -36,20 +36,17 @@ $carryover_amount = $has_carryover ? floatval($_POST['carryover_amount'] ?? 0) :
 $description = mysqli_real_escape_string($conn, trim($_POST['description'] ?? ''));
 $created_by = $_SESSION['nama_user'] ?? $_SESSION['username'];
 
-// Kategori: Kas Kecil / Kas Besar / Kas Besar Jakarta
+// Kategori: Kas Kecil / Kas Besar / Kas Besar BCA
 $allowed_kategori = ['Kas Kecil', 'Kas Besar', 'Kas Besar BCA'];
 $kategori = in_array($_POST['kategori'] ?? '', $allowed_kategori)
             ? $_POST['kategori'] : null;
+$periode_bulan = isset($_POST['periode_bulan']) ? max(0, min(12, (int)$_POST['periode_bulan'])) : 0;
+$periode_tahun = isset($_POST['periode_tahun']) ? (int)$_POST['periode_tahun'] : 0;
 
 // Calculate total amount (new + carryover)
 $total_amount = $amount + $carryover_amount;
 
-// Validasi (Fase 2 Item 11: opsi isi bertahap mengizinkan saldo awal 0)
-if ($isi_nominal === '1' && $amount <= 0 && $carryover_amount <= 0) {
-    header('Location: dashboard.php?error=' . urlencode('Jumlah dana awal harus lebih besar dari 0 jika memilih opsi isi saldo awal sekarang'));
-    exit();
-}
-
+// Validasi: dana awal >= 0 (boleh 0 jika baru menyiapkan Master Budget lalu dana menyusul via Top-Up)
 if ($amount < 0) {
     header('Location: dashboard.php?error=' . urlencode('Jumlah dana tidak valid'));
     exit();
@@ -90,18 +87,32 @@ $result = $budgetService->topupMasterBudget(
     $tanggal
 );
 
-// Jika berhasil, update kolom kategori (cek kolom defensif)
+// Jika berhasil, update kolom kategori & periode (cek kolom defensif)
 if ($result['success'] && !empty($result['master_id'])) {
+    $new_master_id = $result['master_id'];
+    foreach ([
+        'periode_bulan' => "ALTER TABLE master_budget ADD COLUMN periode_bulan TINYINT(2) NULL AFTER kategori",
+        'periode_tahun' => "ALTER TABLE master_budget ADD COLUMN periode_tahun SMALLINT(4) NULL AFTER periode_bulan",
+    ] as $pcol => $psql) {
+        $pchk = @mysqli_query($conn, "SHOW COLUMNS FROM master_budget LIKE '$pcol'");
+        if ($pchk && mysqli_num_rows($pchk) === 0) @mysqli_query($conn, $psql);
+    }
+
     $chk_col = mysqli_query($conn,
         "SELECT 1 FROM information_schema.columns
          WHERE table_schema=DATABASE() AND table_name='master_budget' AND column_name='kategori'");
     if ($chk_col && mysqli_num_rows($chk_col) > 0 && $kategori) {
-        $new_master_id = $result['master_id'];
         $stmt_kat = mysqli_prepare($conn,
             "UPDATE master_budget SET kategori=? WHERE master_id=?");
         mysqli_stmt_bind_param($stmt_kat, 'ss', $kategori, $new_master_id);
         mysqli_stmt_execute($stmt_kat);
         mysqli_stmt_close($stmt_kat);
+    }
+    if ($periode_bulan > 0 && $periode_tahun > 0) {
+        $stmt_per = mysqli_prepare($conn, "UPDATE master_budget SET periode_bulan=?, periode_tahun=? WHERE master_id=?");
+        mysqli_stmt_bind_param($stmt_per, 'iis', $periode_bulan, $periode_tahun, $new_master_id);
+        mysqli_stmt_execute($stmt_per);
+        mysqli_stmt_close($stmt_per);
     }
 }
 
@@ -112,114 +123,53 @@ if ($result['success']) {
         $successMsg .= ' (Dana Baru: Rp ' . number_format($amount, 0, ',', '.') . 
                       ' + Sisa Bulan Lalu: Rp ' . number_format($carryover_amount, 0, ',', '.') . ')';
     }
-    // If user requested to commit pending budget items individually, process them now
-    $commit_budget_ids = isset($_POST['commit_budget_id']) && is_array($_POST['commit_budget_id']) ? $_POST['commit_budget_id'] : [];
-    $commit_results = [];
+    // Jika Master Budget dibuat dengan meng-copy total pengajuan bulanan periode berjalan -> sinkronkan agar clop
+    $copied_ids_raw = trim($_POST['copied_budget_ids'] ?? '');
+    $copied_ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $copied_ids_raw)), fn($id) => $id > 0)));
     $new_master_id = $result['master_id'] ?? null;
 
-    if (!empty($commit_budget_ids) && $new_master_id) {
-        // Begin single transaction for all selected items
-        mysqli_begin_transaction($conn);
-        try {
-            // Sanitize IDs
-            $safe_ids = array_map('intval', $commit_budget_ids);
-            $in_ids = implode(',', $safe_ids);
-            
-            // Lock and get pending budgets for selected IDs
-            $sql = "SELECT id_budget, period_year, period_month, total_allocation, approved_allocation, budget_name
-                    FROM ppx_monthly_budget
-                    WHERE id_budget IN ($in_ids)
-                    AND master_allocated = 0
-                    AND (master_id IS NULL OR master_id = '')
-                    AND status NOT IN ('Draft', 'Rejected', 'Closed')
-                    FOR UPDATE";
-            $res = mysqli_query($conn, $sql);
-            if (!$res) {
-                mysqli_rollback($conn);
-                $commit_results[] = ['success' => false, 'message' => 'DB Error: ' . mysqli_error($conn) . ' Q=' . $sql];
-            } else {
-                $pending = [];
-                $totalPending = 0;
-                while ($r = mysqli_fetch_assoc($res)) {
-                    // Pakai nominal yang sudah direview (approved_allocation) kalau ada, kalau belum direview pakai nominal pengajuan asli
-                    $r['effective_amount'] = $r['approved_allocation'] !== null ? floatval($r['approved_allocation']) : floatval($r['total_allocation']);
-                    $pending[] = $r;
-                    $totalPending += $r['effective_amount'];
-                }
-
-                if (count($pending) === 0) {
-                    mysqli_rollback($conn);
-                    $commit_results[] = ['success' => false, 'message' => 'Tidak ada pengajuan pending yang valid untuk ID: ' . $in_ids];
-                } else {
-                // Get IDs from pending items
-                $pending_ids = array_map(function($p) { return intval($p['id_budget']); }, $pending);
-                $pending_in_ids = implode(',', $pending_ids);
-
-                // Assign master_id to these pending budgets
-                $upd_assign = "UPDATE ppx_monthly_budget SET master_id = ? WHERE id_budget IN ($pending_in_ids)";
-                $s2 = mysqli_prepare($conn, $upd_assign);
-                mysqli_stmt_bind_param($s2, 's', $new_master_id);
-                if (!mysqli_stmt_execute($s2)) {
-                    mysqli_rollback($conn);
-                    $commit_results[] = ['success' => false, 'message' => 'Gagal assign master_id: ' . mysqli_error($conn)];
-                } else {
-                    // Check sufficient balance
-                    if (!$budgetService->hasSufficientBalance($new_master_id, $totalPending)) {
-                        // revert assignment
-                        $rev = "UPDATE ppx_monthly_budget SET master_id = NULL WHERE id_budget IN ($pending_in_ids)";
-                        mysqli_query($conn, $rev);
-                        mysqli_rollback($conn);
-                        $commit_results[] = ['success' => false, 'message' => 'Saldo master tidak cukup. Dibutuhkan: Rp ' . number_format($totalPending,0,',','.')];
-                    } else {
-                        // Deduct from master
-                        $deduct = $budgetService->deductFromMaster(
-                            $new_master_id,
-                            $totalPending,
-                            'MONTHLY_ALLOCATION_COMMIT',
-                            'MULTI-' . date('Ymd'),
-                            'Commit alokasi ' . count($pending) . ' item saat pembuatan master',
-                            $_SESSION['nama_user'] ?? ''
-                        );
-
-                        if (!$deduct['success']) {
-                            // revert assignment
-                            $rev = "UPDATE ppx_monthly_budget SET master_id = NULL WHERE id_budget IN ($pending_in_ids)";
-                            mysqli_query($conn, $rev);
-                            mysqli_rollback($conn);
-                            $commit_results[] = ['success' => false, 'message' => 'Gagal deduct: ' . $deduct['message']];
-                        } else {
-                            // Mark budgets as allocated
-                            $now = date('Y-m-d H:i:s');
-                            $user = intval($_SESSION['id_user']);
-                            $upd = "UPDATE ppx_monthly_budget SET master_allocated = 1, committed_at = ?, committed_by = ? WHERE id_budget IN ($pending_in_ids)";
-                            $stmt3 = mysqli_prepare($conn, $upd);
-                            mysqli_stmt_bind_param($stmt3, 'si', $now, $user);
-                            if (!mysqli_stmt_execute($stmt3)) {
-                                mysqli_rollback($conn);
-                                $commit_results[] = ['success' => false, 'message' => 'Gagal update status pengajuan: ' . mysqli_error($conn)];
-                            } else {
-                                mysqli_commit($conn);
-                                $commit_results[] = ['success' => true, 'message' => 'Berhasil commit ' . count($pending) . ' pengajuan, total: Rp ' . number_format($totalPending,0,',','.')];
-                            }
-                        }
-                    }
-                }
+    if (!empty($copied_ids) && $new_master_id) {
+        $in_copied = implode(',', $copied_ids);
+        $q_sum = mysqli_query($conn, "
+            SELECT id_budget, COALESCE(NULLIF(approved_allocation, 0), total_allocation) AS pagu
+            FROM ppx_monthly_budget
+            WHERE id_budget IN ($in_copied)
+              AND status IN ('Finance (Realisasi)', 'Active', 'Pending')
+        ");
+        $matched_items = [];
+        $sum_copied = 0.0;
+        if ($q_sum) {
+            while ($mr = mysqli_fetch_assoc($q_sum)) {
+                $matched_items[] = ['id_budget' => (int)$mr['id_budget'], 'pagu' => (float)$mr['pagu']];
+                $sum_copied += (float)$mr['pagu'];
             }
-            } // End else
-        } catch (Exception $e) {
-            mysqli_rollback($conn);
-            $commit_results[] = ['success' => false, 'message' => $e->getMessage()];
         }
-    }
 
-    // Build final success message including commit results
-    if (!empty($commit_results)) {
-        foreach ($commit_results as $cr) {
-            if ($cr['success']) {
-                $successMsg .= ' | ' . $cr['message'];
-            } else {
-                $successMsg .= ' | Error: ' . $cr['message'];
+        if (!empty($matched_items)) {
+            $deducted = min($total_amount, $sum_copied);
+            $new_bal  = max(0.0, $total_amount - $deducted);
+            $stmt_m = mysqli_prepare($conn, "UPDATE master_budget SET amount_out = ?, balance = ?, updated_at = NOW() WHERE master_id = ?");
+            mysqli_stmt_bind_param($stmt_m, 'dds', $deducted, $new_bal, $new_master_id);
+            mysqli_stmt_execute($stmt_m);
+            mysqli_stmt_close($stmt_m);
+
+            $log_ref  = 'COPY-' . date('YmdHis');
+            $log_note = 'Sinkronisasi clop total pengajuan bulanan (' . count($matched_items) . ' cabang)';
+            $stmt_l   = mysqli_prepare($conn, "INSERT INTO master_budget_log (master_id, reference_type, reference_id, amount, type, balance_before, balance_after, note, created_by) VALUES (?, 'MONTHLY_PERIOD_SYNC', ?, ?, 'OUT', ?, ?, ?, ?)");
+            mysqli_stmt_bind_param($stmt_l, 'ssdddss', $new_master_id, $log_ref, $deducted, $total_amount, $new_bal, $log_note, $created_by);
+            mysqli_stmt_execute($stmt_l);
+            mysqli_stmt_close($stmt_l);
+
+            $now_ts = date('Y-m-d H:i:s');
+            $uid_int = (int)($_SESSION['id_user'] ?? 0);
+            $stmt_u = mysqli_prepare($conn, "UPDATE ppx_monthly_budget SET master_id = ?, master_allocation = ?, master_allocated = 1, total_remaining = ? - total_used, status = CASE WHEN status IN ('Pending', 'Finance (Realisasi)') THEN 'Active' ELSE status END, committed_at = ?, committed_by = ? WHERE id_budget = ?");
+            foreach ($matched_items as $mi) {
+                $stmt_u->bind_param('sddsii', $new_master_id, $mi['pagu'], $mi['pagu'], $now_ts, $uid_int, $mi['id_budget']);
+                mysqli_stmt_execute($stmt_u);
             }
+            mysqli_stmt_close($stmt_u);
+
+            $successMsg .= ' | Clop dengan ' . count($matched_items) . ' pengajuan bulanan cabang (Total: Rp ' . number_format($sum_copied, 0, ',', '.') . ')';
         }
     }
 
