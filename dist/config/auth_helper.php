@@ -577,8 +577,6 @@ class AuthHelper
     {
         return $this->isSuperAdmin()
             || $this->hasPermission('ppx_budget', 'approve')
-            || $this->hasPermission('approval_budget_finance', 'approve')
-            || $this->hasPermission('approval_budget_finance', 'read')
             || $this->hasPermission('approval_budget_manager', 'approve')
             || $this->hasPermission('approval_budget_asmen', 'approve')
             || $this->hasPermission('master_budget', 'read');
@@ -676,7 +674,6 @@ class AuthHelper
             || $this->hasPermission('approval_ppx_finance', 'approve')
             || $this->hasPermission('approval_ppx_manager', 'approve')
             || $this->hasPermission('approval_ppx_asmen', 'approve')
-            || $this->hasPermission('approval_budget_finance', 'approve')
             || $this->hasPermission('approval_budget_manager', 'approve')
             || $this->hasPermission('master_budget', 'read');
     }
@@ -968,7 +965,7 @@ class AuthHelper
     public function canAccessApprovalBudget($action = 'read')
     {
         if ($this->isSuperAdmin()) return true;
-        foreach (['approval_budget_kacab', 'approval_budget_manajer_ops', 'approval_budget_asmen', 'approval_budget_finance', 'approval_budget_manager'] as $mod) {
+        foreach (['approval_budget_kacab', 'approval_budget_manajer_ops', 'approval_budget_asmen', 'approval_budget_manager'] as $mod) {
             if ($this->hasPermission($mod, $action) || $this->hasPermission($mod, 'approve')) {
                 return true;
             }

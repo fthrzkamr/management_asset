@@ -220,12 +220,6 @@ $PERMISSION_MODULES = [
         'group' => 'Approval Anggaran',
         'actions' => ['read', 'approve'],
     ],
-    'approval_budget_finance' => [
-        'label' => 'Approval Anggaran (Finance)',
-        'icon'  => 'fas fa-coins',
-        'group' => 'Approval Anggaran',
-        'actions' => ['read', 'approve', 'process'],
-    ],
 
     // ═══════════════════════════════════════════════════════════
     // 6. AKUNTANSI & KEUANGAN
@@ -492,7 +486,6 @@ $DEFAULT_ROLE_PERMISSIONS = [
         'ppx_budget'              => ['create', 'read', 'update', 'delete'],
         'budget_besar'            => ['create', 'read', 'update', 'delete'],
         'master_budget'           => ['create', 'read', 'update', 'delete'],
-        'approval_budget_finance' => ['read', 'approve', 'process'],
         'report_ppx'              => ['read'],
         'report_ppx_all'          => ['read', 'export'],
         'analytics'               => ['read'],

@@ -13,8 +13,7 @@ $canPrintRealisasi = $auth->isSuperAdmin()
     || $auth->hasPermission('realisasi_ppx', 'read')
     || $auth->hasPermission('approval_realisasi_asmen', 'read')
     || $auth->hasPermission('approval_realisasi_asmen', 'approve')
-    || $auth->hasPermission('approval_budget_finance', 'read')
-    || $auth->hasPermission('approval_budget_finance', 'approve')
+    || $auth->hasPermission('master_budget', 'read')
     || $auth->hasPermission('report_ppx', 'read');
 if (!$canPrintRealisasi) {
     $auth->requirePermission('realisasi_ppx', 'read');
@@ -265,9 +264,6 @@ $referer    = $_SERVER['HTTP_REFERER'] ?? '';
 if ($from_param === 'approval_asmen' || strpos($referer, 'z_approval_realisasi_asmen') !== false) {
     $back_url   = '../z_approval_realisasi_asmen/dashboard.php';
     $back_label = 'Kembali ke Approval Realisasi';
-} elseif ($from_param === 'approval_finance' || strpos($referer, 'z_approval_budget_finance') !== false) {
-    $back_url   = '../z_approval_budget_finance/detail.php?id=' . (int)$header_tr['id_budget'];
-    $back_label = 'Kembali ke Detail Approval Finance';
 } elseif ($from_param === 'jurnal' || strpos($referer, 'z_acc_jurnal') !== false) {
     $back_url   = '../z_acc_jurnal/index.php';
     $back_label = 'Kembali ke Jurnal';

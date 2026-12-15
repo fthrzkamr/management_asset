@@ -91,6 +91,14 @@ if ($action === 'save_opname') {
         if ($id_coa_kas <= 0 && !empty($mut_info['id_coa'])) {
             $id_coa_kas = (int)$mut_info['id_coa'];
         }
+
+        // Cegah 1 file mutasi dipakai oleh lebih dari 1 Cash Opname agar data tidak saling menimpa
+        $existing_op = cash_opname_find_existing_for_upload($conn, $id_mutasi_upload, $id_opname);
+        if ($existing_op !== null) {
+            $_SESSION['error'] = 'Mutasi ' . htmlspecialchars($mut_info['no_upload']) . ' sudah pernah di-Cash Opname (' . htmlspecialchars($existing_op['no_opname']) . '). Pilih file mutasi lain yang belum di-opname.';
+            header("Location: create.php");
+            exit();
+        }
     }
 
     $pecahan = [

@@ -1,6 +1,13 @@
 <?php
 // filepath: c:\xampp\htdocs\asset_dfm\z_analisis\detail_modal.php
 include('../dist/config/config.php');
+require_once __DIR__ . '/../dist/config/auth_helper.php';
+$auth = new AuthHelper($conn);
+if (!$auth->isLoggedIn() || !$auth->hasPermission('analytics', 'read')) {
+    http_response_code(403);
+    echo '<div class="alert alert-danger mb-0">Akses ditolak.</div>';
+    exit();
+}
 
 $kategori = mysqli_real_escape_string($conn, $_GET['kategori'] ?? '');
 $cabang = mysqli_real_escape_string($conn, $_GET['cabang'] ?? '');

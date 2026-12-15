@@ -53,11 +53,22 @@ function cash_opname_get_mutasi_uploads($conn, ?array $limit_cabang = null): arr
                mu.periode_awal, mu.periode_akhir, mu.nomor_rekening, mu.nama_bank, mu.cabang_bank,
                mu.atas_nama, mu.peruntukan, mu.total_rows, mu.total_masuk, mu.total_keluar,
                mu.saldo_akhir, mu.created_at,
-               coa.kode_akun, coa.nama_akun, coa.id_cabang_ppx AS coa_id_cabang_ppx
+               coa.kode_akun, coa.nama_akun, coa.id_cabang_ppx AS coa_id_cabang_ppx,
+               co.id_opname AS linked_id_opname, co.no_opname AS linked_no_opname,
+               co.status AS linked_opname_status, co.tanggal_opname AS linked_tanggal_opname
         FROM acc_mutasi_upload mu
         LEFT JOIN acc_coa coa ON mu.id_coa = coa.id_coa
+        LEFT JOIN (
+            SELECT id_mutasi_upload, MAX(id_opname) AS latest_opname_id
+            FROM acc_cash_opname
+            WHERE id_mutasi_upload IS NOT NULL AND id_mutasi_upload > 0
+            GROUP BY id_mutasi_upload
+        ) col ON col.id_mutasi_upload = mu.id_upload
+        LEFT JOIN acc_cash_opname co ON co.id_opname = col.latest_opname_id
         WHERE $where_sql
-        ORDER BY mu.periode_akhir DESC, mu.created_at DESC, mu.id_upload DESC
+        ORDER BY (co.id_opname IS NOT NULL) ASC,
+                 CASE WHEN co.id_opname IS NULL THEN mu.periode_awal END ASC,
+                 mu.periode_akhir DESC, mu.created_at DESC, mu.id_upload DESC
     ");
     $list = [];
     if ($q) {
@@ -66,6 +77,22 @@ function cash_opname_get_mutasi_uploads($conn, ?array $limit_cabang = null): arr
         }
     }
     return $list;
+}
+
+function cash_opname_find_existing_for_upload($conn, int $id_mutasi_upload, int $exclude_id_opname = 0): ?array {
+    if ($id_mutasi_upload <= 0) return null;
+    $sql = "SELECT id_opname, no_opname, status, tanggal_opname
+            FROM acc_cash_opname
+            WHERE id_mutasi_upload = $id_mutasi_upload";
+    if ($exclude_id_opname > 0) {
+        $sql .= " AND id_opname != $exclude_id_opname";
+    }
+    $sql .= " ORDER BY id_opname DESC LIMIT 1";
+    $q = mysqli_query($conn, $sql);
+    if ($q && $row = mysqli_fetch_assoc($q)) {
+        return $row;
+    }
+    return null;
 }
 
 function cash_opname_resolve_mutasi_saldo($conn, int $id_upload, string $tanggal_opname = ''): ?array {

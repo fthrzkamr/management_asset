@@ -18,7 +18,7 @@ $id_budget = isset($_GET['id_budget']) ? (int)$_GET['id_budget'] : 0;
 // Finance (approval budget / approval realisasi) boleh MELIHAT detail realisasi anggaran siapapun
 // untuk keperluan monitoring, tapi tombol Input Transaksi tetap dikunci hanya untuk pemilik anggaran (lihat $isOwner di bawah)
 $canViewAnyBudget = $is_admin
-    || $auth->hasPermission('approval_budget_finance', 'approve')
+    || $auth->hasPermission('master_budget', 'read')
     || $auth->hasPermission('approval_realisasi_asmen', 'approve');
 
 // Boleh buka halaman ini kalau punya akses realisasi_ppx:read (pemilik anggaran) ATAU

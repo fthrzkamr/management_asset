@@ -134,10 +134,6 @@ if (isset($_SESSION['id_user'])) {
         $badge_counts['approval_budget_manager'] = getCount($conn,
             "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Manager Finance'");
     }
-    if ($auth->hasPermission('approval_budget_finance', 'approve')) {
-        $badge_counts['approval_budget_finance'] = getCount($conn,
-            "SELECT COUNT(*) FROM ppx_monthly_budget WHERE status = 'Finance (Realisasi)'");
-    }
 
     // Inventory ATK Pending
     if ($auth->hasPermission('inventory_atk_pengambilan', 'read')) {
@@ -775,8 +771,7 @@ function is_active($patterns) {
                 $totalBudgetBadge = ($badge_counts['approval_budget_kacab'] ?? 0) + 
                                     ($badge_counts['approval_budget_asmen'] ?? 0) + 
                                     ($badge_counts['approval_budget_manager'] ?? 0) + 
-                                    ($badge_counts['approval_budget_manajer_ops'] ?? 0) + 
-                                    ($badge_counts['approval_budget_finance'] ?? 0);
+                                    ($badge_counts['approval_budget_manajer_ops'] ?? 0);
 
                 // Hitung notifikasi Realisasi Asmen
                 $totalRealisasiBadge = ($badge_counts['approval_realisasi_asmen'] ?? 0);
@@ -798,8 +793,7 @@ function is_active($patterns) {
                     $auth->hasPermission('approval_budget_asmen', 'approve') ||
                     $auth->hasPermission('approval_budget_manager', 'approve') ||
                     $auth->hasPermission('approval_budget_manajer_ops', 'read') ||
-                    $auth->hasPermission('approval_budget_manajer_ops', 'approve') ||
-                    $auth->hasPermission('approval_budget_finance', 'approve');
+                    $auth->hasPermission('approval_budget_manajer_ops', 'approve');
                 $hasMasterBudgetMenu =
                     $auth->hasPermission('ppx_budget', 'manage_category') ||
                     $auth->hasPermission('master_budget', 'read') ||
@@ -942,7 +936,7 @@ function is_active($patterns) {
 
                     <!-- 4. Approval Anggaran -->
                     <?php if ($hasBudgetApprovalMenu): 
-                        $b_app_patterns = ['z_approval_budget_kacab', 'z_approval_budget_asmen', 'z_approval_budget_manager', 'z_approval_budget_manajer_ops', 'z_approval_budget_finance'];
+                        $b_app_patterns = ['z_approval_budget_kacab', 'z_approval_budget_asmen', 'z_approval_budget_manager', 'z_approval_budget_manajer_ops'];
                         $isBAppActive = is_active($b_app_patterns);
                     ?>
                         <li class="submenu <?= $isBAppActive ? 'active' : '' ?>">
@@ -973,11 +967,6 @@ function is_active($patterns) {
                                 <?php if ($auth->hasPermission('approval_budget_manajer_ops', 'approve') || $auth->hasPermission('approval_budget_manajer_ops', 'read')): ?>
                                     <li class="<?= is_active('z_approval_budget_manajer_ops') ? 'active' : '' ?>">
                                         <a href="<?= BASE_URL ?>/z_approval_budget_manajer_ops/dashboard.php">Approval Budget (Manajer Ops)<?= navBadge('approval_budget_manajer_ops', $badge_counts) ?></a>
-                                    </li>
-                                <?php endif; ?>
-                                <?php if ($auth->hasPermission('approval_budget_finance', 'approve')): ?>
-                                    <li class="<?= is_active('z_approval_budget_finance') ? 'active' : '' ?>">
-                                        <a href="<?= BASE_URL ?>/z_approval_budget_finance/dashboard.php">Approval Realisasi (Finance)<?= navBadge('approval_budget_finance', $badge_counts) ?></a>
                                     </li>
                                 <?php endif; ?>
                             </ul>

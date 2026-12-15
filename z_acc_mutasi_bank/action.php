@@ -244,6 +244,14 @@ if ($action === 'delete_upload') {
     }
     $up = mysqli_fetch_assoc($q_up);
 
+    // Cegah hapus upload mutasi jika sudah terhubung dengan laporan Cash Opname
+    $q_used = mysqli_query($conn, "SELECT no_opname FROM acc_cash_opname WHERE id_mutasi_upload = $id_upload LIMIT 1");
+    if ($q_used && $used_co = mysqli_fetch_assoc($q_used)) {
+        $_SESSION['error'] = "Upload mutasi {$up['no_upload']} tidak dapat dihapus karena sudah terhubung ke Cash Opname {$used_co['no_opname']}.";
+        header("Location: index.php");
+        exit();
+    }
+
     mysqli_begin_transaction($conn);
     try {
         mysqli_query($conn, "DELETE FROM acc_mutasi_upload_detail WHERE id_upload = $id_upload");

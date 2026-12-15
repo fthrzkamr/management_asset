@@ -74,7 +74,24 @@ foreach ($mutasi_uploads_raw as $mu) {
     $mu['akun_lbl'] = $mu['kode_akun'] ? ($mu['kode_akun'] . ' - ' . $mu['nama_akun']) : $mu['nama_kas_cabang'];
     $mu['per_lbl']  = date('d/m/Y', strtotime($mu['periode_awal'])) . ' s/d ' . date('d/m/Y', strtotime($mu['periode_akhir']));
     $mu['is_bank']  = ($mu['kode_akun'] && strpos((string)$mu['kode_akun'], '1102') === 0) ? 1 : 0;
+    $mu['is_opnamed'] = !empty($mu['linked_id_opname']) ? 1 : 0;
     $mutasi_uploads[] = $mu;
+}
+
+$preselect_upload_id = isset($_GET['id_mutasi_upload']) ? (int)$_GET['id_mutasi_upload'] : 0;
+$preselect_cab_id = 0;
+if ($preselect_upload_id > 0) {
+    foreach ($mutasi_uploads as $mu) {
+        if ((int)$mu['id_upload'] === $preselect_upload_id) {
+            if (!empty($mu['linked_id_opname'])) {
+                $_SESSION['error'] = 'Mutasi ' . htmlspecialchars($mu['no_upload']) . ' sudah pernah di-Cash Opname (' . htmlspecialchars($mu['linked_no_opname']) . ').';
+                header("Location: index.php");
+                exit();
+            }
+            $preselect_cab_id = (int)$mu['eff_cab'];
+            break;
+        }
+    }
 }
 
 // Default periode minggu
@@ -153,10 +170,14 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                             <?php if (count($all_cabang) > 1): ?>
                                                 <option value="">-- Pilih Cabang --</option>
                                             <?php endif; ?>
-                                            <?php foreach ($all_cabang as $cb): ?>
+                                            <?php foreach ($all_cabang as $cb):
+                                                $is_cb_sel = ($preselect_cab_id > 0)
+                                                    ? ($preselect_cab_id === (int)$cb['id_cabang_ppx'])
+                                                    : (count($all_cabang) === 1 || ($user_cab && (int)$user_cab['id_cabang_ppx'] === (int)$cb['id_cabang_ppx']));
+                                            ?>
                                                 <option value="<?= (int)$cb['id_cabang_ppx'] ?>"
                                                     data-nama="<?= htmlspecialchars($cb['nama_cabang']) ?>"
-                                                    <?= (count($all_cabang) === 1 || ($user_cab && (int)$user_cab['id_cabang_ppx'] === (int)$cb['id_cabang_ppx'])) ? 'selected' : '' ?>>
+                                                    <?= $is_cb_sel ? 'selected' : '' ?>>
                                                     [<?= htmlspecialchars($cb['kode_cabang']) ?>] <?= htmlspecialchars($cb['nama_cabang']) ?>
                                                 </option>
                                             <?php endforeach; ?>
@@ -205,12 +226,15 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                     <div id="wrapMutasiSelect" style="display:none;">
                                         <select name="id_mutasi_upload" id="selectMutasiUpload" class="form-control form-control-sm font-weight-bold" onchange="onMutasiUploadChange()">
                                             <option value="0">-- Pilih Data Mutasi Upload (atau kosongkan untuk input manual) --</option>
-                                            <?php foreach ($mutasi_uploads as $mu): ?>
+                                            <?php foreach ($mutasi_uploads as $mu):
+                                                $is_opd = !empty($mu['linked_id_opname']);
+                                            ?>
                                                 <option value="<?= (int)$mu['id_upload'] ?>"
                                                         data-id-coa="<?= (int)($mu['id_coa'] ?? 0) ?>"
                                                         data-id-cabang="<?= (int)$mu['eff_cab'] ?>"
-                                                        data-nama-akun="<?= htmlspecialchars($mu['akun_lbl']) ?>">
-                                                    <?= htmlspecialchars($mu['akun_lbl']) ?> | <?= $mu['per_lbl'] ?> | <?= htmlspecialchars($mu['nama_bank'] ?: '-') ?> <?= htmlspecialchars($mu['nomor_rekening'] ?: '') ?> | Saldo Akhir: Rp <?= number_format((float)$mu['saldo_akhir'], 0, ',', '.') ?> (<?= htmlspecialchars($mu['no_upload']) ?>)
+                                                        data-nama-akun="<?= htmlspecialchars($mu['akun_lbl']) ?>"
+                                                        <?= $is_opd ? 'disabled' : '' ?>>
+                                                    <?= $is_opd ? '[Sudah Opname: ' . htmlspecialchars($mu['linked_no_opname']) . '] ' : '[Belum Opname] ' ?><?= htmlspecialchars($mu['akun_lbl']) ?> | <?= $mu['per_lbl'] ?> | Saldo Akhir: Rp <?= number_format((float)$mu['saldo_akhir'], 0, ',', '.') ?> (<?= htmlspecialchars($mu['no_upload']) ?>)
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
@@ -228,7 +252,7 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                     </div>
                                     <div class="col-md-4 form-group mb-0">
                                         <label class="small font-weight-bold">Periode Minggu <span class="text-danger">*</span></label>
-                                        <input type="text" name="periode_minggu" class="form-control" value="<?= htmlspecialchars($default_week) ?>" required>
+                                        <input type="text" name="periode_minggu" id="inputPeriodeMinggu" class="form-control" value="<?= htmlspecialchars($default_week) ?>" oninput="periodeMingguEdited = true;" required>
                                     </div>
                                     <div class="col-md-4 form-group mb-0">
                                         <label class="small font-weight-bold">Saldo Buku Kas (Sistem) <span class="text-danger">*</span></label>
@@ -428,12 +452,17 @@ const ALL_MUTASI_UPLOADS = <?= json_encode(array_map(function($mu) {
         'per_lbl'        => (string)$mu['per_lbl'],
         'nama_bank'      => (string)($mu['nama_bank'] ?: '-'),
         'nomor_rekening' => (string)($mu['nomor_rekening'] ?: ''),
-        'saldo_akhir'    => (float)$mu['saldo_akhir'],
-        'is_bank'        => (int)$mu['is_bank'],
+        'saldo_akhir'       => (float)$mu['saldo_akhir'],
+        'is_bank'           => (int)$mu['is_bank'],
+        'is_opnamed'        => !empty($mu['linked_id_opname']) ? 1 : 0,
+        'linked_no_opname'  => (string)($mu['linked_no_opname'] ?? ''),
     ];
 }, $mutasi_uploads), JSON_UNESCAPED_UNICODE) ?>;
 
 const HAS_GLOBAL_ACCESS = <?= $has_global ? 'true' : 'false' ?>;
+const DEFAULT_WEEK_LABEL = <?= json_encode($default_week) ?>;
+let preselectUploadId = <?= (int)$preselect_upload_id ?>;
+let periodeMingguEdited = false;
 let forceManualMode = false;
 
 function escapeHtml(str) {
@@ -533,12 +562,16 @@ function rebuildMutasiSelect(cabId, selectedUploadId) {
         o.setAttribute('data-id-coa', mu.id_coa);
         o.setAttribute('data-id-cabang', mu.eff_cab);
         o.setAttribute('data-nama-akun', mu.akun_lbl);
+        if (mu.is_opnamed) {
+            o.disabled = true;
+        }
         var saldoFmt = new Intl.NumberFormat('id-ID').format(Math.round(mu.saldo_akhir || 0));
-        o.textContent = mu.akun_lbl + ' | ' + mu.per_lbl + ' | ' + mu.nama_bank + ' ' + mu.nomor_rekening + ' | Saldo Akhir: Rp ' + saldoFmt + ' (' + mu.no_upload + ')';
+        var prefix = mu.is_opnamed ? ('[Sudah Opname: ' + mu.linked_no_opname + '] ') : '[Belum Opname] ';
+        o.textContent = prefix + mu.akun_lbl + ' | ' + mu.per_lbl + ' | Saldo Akhir: Rp ' + saldoFmt + ' (' + mu.no_upload + ')';
         mutSel.appendChild(o);
     });
 
-    if (selectedUploadId > 0 && list.some(u => u.id_upload === selectedUploadId)) {
+    if (selectedUploadId > 0 && list.some(u => u.id_upload === selectedUploadId && !u.is_opnamed)) {
         mutSel.value = String(selectedUploadId);
     } else {
         mutSel.value = '0';
@@ -548,20 +581,28 @@ function rebuildMutasiSelect(cabId, selectedUploadId) {
 
 function findBestUploadForDate(uploads, tgl) {
     if (!uploads || uploads.length === 0) return null;
-    if (tgl) {
-        var exact = uploads.find(u => tgl >= u.periode_awal && tgl <= u.periode_akhir);
-        if (exact) return exact;
+    var pending = uploads.filter(u => !u.is_opnamed);
+    if (pending.length === 0) return null;
+
+    if (preselectUploadId > 0) {
+        var pre = pending.find(u => u.id_upload === preselectUploadId);
+        if (pre) {
+            preselectUploadId = 0;
+            return pre;
+        }
     }
-    return uploads[0];
+    // Selalu dahulukan mutasi terlama yang belum di-Cash Opname agar tidak terlewati / ketiban mutasi baru
+    return pending[0];
 }
 
 function renderMutasiSectionUI(matchedUploads, activeUpload) {
     var btnToggle = document.getElementById('btnToggleManualMutasi');
     var infoBox = document.getElementById('autoMutasiInfoBox');
     var wrapSelect = document.getElementById('wrapMutasiSelect');
+    var pendingUploads = matchedUploads.filter(u => !u.is_opnamed);
 
     if (btnToggle) {
-        btnToggle.style.display = (matchedUploads.length > 0) ? 'inline-block' : 'none';
+        btnToggle.style.display = (pendingUploads.length > 0) ? 'inline-block' : 'none';
         btnToggle.textContent = forceManualMode ? 'Gunakan Mutasi Otomatis' : 'Input Manual';
     }
 
@@ -573,19 +614,38 @@ function renderMutasiSectionUI(matchedUploads, activeUpload) {
         return;
     }
 
+    if (pendingUploads.length === 0 && !activeUpload) {
+        infoBox.style.display = 'block';
+        infoBox.innerHTML =
+            '<div class="alert alert-success py-2 px-3 mb-2 small">' +
+                '<i class="fas fa-check-circle mr-1"></i> Semua mutasi cabang (' + matchedUploads.length + ' file) sudah di-Cash Opname. Anda dapat mengisi saldo buku secara manual jika perlu opname tambahan.' +
+            '</div>';
+        wrapSelect.style.display = 'none';
+        document.getElementById('mutasiSaldoHint').innerHTML =
+            '<i class="fas fa-pen mr-1"></i> Tidak ada mutasi baru yang belum di-opname. Saldo buku dibuka untuk input manual.';
+        return;
+    }
+
     if (forceManualMode) {
         infoBox.style.display = 'none';
         wrapSelect.style.display = 'block';
         if (!activeUpload) {
             document.getElementById('mutasiSaldoHint').innerHTML =
-                '<i class="fas fa-pen mr-1"></i> Mode input manual aktif. Pilih mutasi di atas jika ingin mengisi saldo buku otomatis.';
+                '<i class="fas fa-pen mr-1"></i> Mode input manual aktif. Pilih mutasi yang belum di-opname di atas jika ingin mengisi saldo buku otomatis.';
         }
         return;
     }
 
     if (activeUpload) {
+        var warnPending = '';
+        if (pendingUploads.length > 1) {
+            warnPending =
+                '<div class="alert alert-warning py-2 px-3 mb-2 small">' +
+                    '<i class="fas fa-exclamation-circle mr-1"></i> Terdapat <strong>' + pendingUploads.length + ' mutasi cabang yang belum di-Cash Opname</strong>. Sistem otomatis memilih periode terlama (<strong>' + escapeHtml(activeUpload.per_lbl) + '</strong>) terlebih dahulu agar mutasi sebelumnya tidak tertinggal/ketiban.' +
+                '</div>';
+        }
         infoBox.style.display = 'block';
-        infoBox.innerHTML =
+        infoBox.innerHTML = warnPending +
             '<div class="d-flex flex-wrap align-items-center justify-content-between bg-white border rounded px-2 py-2" style="gap:6px;">' +
                 '<div>' +
                     '<span class="badge badge-primary mr-1">' + escapeHtml(activeUpload.no_upload) + '</span>' +
@@ -603,8 +663,8 @@ function renderMutasiSectionUI(matchedUploads, activeUpload) {
         infoBox.style.display = 'none';
     }
 
-    // Jika cabang hanya punya 1 mutasi upload, pengaju tidak perlu pilih dropdown sama sekali
-    wrapSelect.style.display = (matchedUploads.length > 1) ? 'block' : 'none';
+    // Tampilkan dropdown jika terdapat > 1 mutasi yang belum di-opname sehingga pengaju bisa melihat antreannya
+    wrapSelect.style.display = (pendingUploads.length > 1) ? 'block' : 'none';
 }
 
 function toggleManualMutasiMode() {
@@ -633,11 +693,17 @@ function onCabangChange(resetToAuto) {
         var coaSel = document.getElementById('selectAkunKas');
         var coaOpt = coaSel.selectedIndex >= 0 ? coaSel.options[coaSel.selectedIndex] : null;
         var coaLbl = (coaOpt && coaOpt.value) ? coaOpt.textContent : bestUpload.akun_lbl;
+        if (!periodeMingguEdited) {
+            document.getElementById('inputPeriodeMinggu').value = 'Mutasi ' + bestUpload.per_lbl;
+        }
         setAutoAkunKasDisplay(true, coaLbl, 'Otomatis dari Mutasi');
         renderMutasiSectionUI(matchedUploads, bestUpload);
         updatePhysicalCardMode();
         refreshMutasiSaldoIfSelected();
     } else {
+        if (!periodeMingguEdited) {
+            document.getElementById('inputPeriodeMinggu').value = DEFAULT_WEEK_LABEL;
+        }
         setSaldoBukuLock(false, '');
         if (!forceManualMode && document.getElementById('saldoBuku').readOnly === false && resetToAuto) {
             document.getElementById('saldoBuku').value = '0';
@@ -655,24 +721,8 @@ function onCabangChange(resetToAuto) {
 }
 
 function onTanggalOpnameChange() {
-    var cabId = parseInt(document.getElementById('selectCabangOpname').value, 10) || 0;
-    var tgl = document.getElementById('inputTanggalOpname').value || '';
-    var mutSel = document.getElementById('selectMutasiUpload');
-    var currentId = parseInt(mutSel.value, 10) || 0;
-
-    if (!forceManualMode && cabId > 0) {
-        var matchedUploads = ALL_MUTASI_UPLOADS.filter(u => u.eff_cab === cabId);
-        var currObj = matchedUploads.find(u => u.id_upload === currentId);
-        var currCoversDate = currObj && (!tgl || (tgl >= currObj.periode_awal && tgl <= currObj.periode_akhir));
-        if (!currCoversDate) {
-            var best = findBestUploadForDate(matchedUploads, tgl);
-            if (best && best.id_upload !== currentId) {
-                mutSel.value = String(best.id_upload);
-                onMutasiUploadChange();
-                return;
-            }
-        }
-    }
+    // Jangan mengalihkan file mutasi yang sedang dipilih pengaju saat tanggal opname diubah;
+    // cukup perbarui saldo posisi sesuai tanggal opname pada mutasi tersebut.
     refreshMutasiSaldoIfSelected();
 }
 
@@ -735,6 +785,9 @@ function onMutasiUploadChange() {
         var coaOpt = coaSel.selectedIndex >= 0 ? coaSel.options[coaSel.selectedIndex] : null;
         var coaLbl = (coaOpt && coaOpt.value) ? coaOpt.textContent : (activeUpload ? activeUpload.akun_lbl : '-');
         setAutoAkunKasDisplay(true, coaLbl, 'Otomatis dari Mutasi');
+    }
+    if (activeUpload && !periodeMingguEdited) {
+        document.getElementById('inputPeriodeMinggu').value = 'Mutasi ' + activeUpload.per_lbl;
     }
 
     renderMutasiSectionUI(matchedUploads, activeUpload);

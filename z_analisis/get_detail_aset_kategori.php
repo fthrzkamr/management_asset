@@ -1,7 +1,12 @@
 <?php
 ob_start();
-session_start();
 include('../dist/config/config.php');
+require_once __DIR__ . '/../dist/config/auth_helper.php';
+$auth = new AuthHelper($conn);
+if (!$auth->isLoggedIn() || !$auth->hasPermission('analytics', 'read')) {
+    echo '<tr><td colspan="6" class="text-center text-danger">Akses ditolak.</td></tr>';
+    exit;
+}
 
 // Validasi request POST
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['kategori']) || !isset($_POST['departemen'])) {

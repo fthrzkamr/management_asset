@@ -232,8 +232,8 @@ if ($action === 'save_kas' || $action === 'submit_realisasi' || !empty($_POST['j
             $no_akun = '';
             $id_detail_db = 0;
 
-            if (str_starts_with($id_val, 'ppx_')) {
-                $id_detail_db = (int)substr($id_val, 4);
+            if (strpos((string)$id_val, 'ppx_') === 0) {
+                $id_detail_db = (int)substr((string)$id_val, 4);
             } elseif (is_numeric($id_val)) {
                 $id_detail_db = (int)$id_val;
             }
@@ -244,8 +244,8 @@ if ($action === 'save_kas' || $action === 'submit_realisasi' || !empty($_POST['j
                     $nama_item = $r_it['rincian'];
                     $no_akun   = $r_it['no_akun'];
                 }
-            } elseif (str_starts_with($id_val, 'akun_')) {
-                $no_akun = substr($id_val, 5);
+            } elseif (strpos((string)$id_val, 'akun_') === 0) {
+                $no_akun = substr((string)$id_val, 5);
                 $nama_item = $line_ket;
             }
 

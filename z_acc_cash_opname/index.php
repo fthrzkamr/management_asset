@@ -110,6 +110,9 @@ if ($has_global) {
 } else {
     $mutasi_uploads = [];
 }
+$pending_mutasi_uploads = array_values(array_filter($mutasi_uploads, function($mu) {
+    return empty($mu['linked_id_opname']);
+}));
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -174,6 +177,44 @@ if ($has_global) {
                     <button type="button" class="close" data-dismiss="alert">&times;</button>
                 </div>
                 <?php unset($_SESSION['error']); ?>
+            <?php endif; ?>
+
+            <?php if (!empty($pending_mutasi_uploads)): ?>
+            <div class="alert border-warning bg-white shadow-sm mb-4" style="border-left: 4px solid #f59e0b; border-radius:10px;">
+                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2" style="gap:8px;">
+                    <div class="font-weight-bold text-dark">
+                        <i class="fas fa-bell text-warning mr-1"></i>
+                        Ada <?= count($pending_mutasi_uploads) ?> Mutasi Rekening yang Belum Di-Cash Opname
+                    </div>
+                    <small class="text-muted">Urut dari periode terlama agar mutasi sebelumnya tidak terlewat/ketiban.</small>
+                </div>
+                <div class="d-flex flex-column" style="gap:6px;">
+                    <?php foreach ($pending_mutasi_uploads as $pm):
+                        $pm_akun = !empty($pm['nama_akun']) ? ($pm['kode_akun'] . ' - ' . $pm['nama_akun']) : ($pm['nama_kas_cabang'] ?: '-');
+                        $pm_per  = date('d M Y', strtotime($pm['periode_awal'])) . ' - ' . date('d M Y', strtotime($pm['periode_akhir']));
+                    ?>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between bg-light rounded px-3 py-2 border" style="gap:8px;">
+                        <div class="small">
+                            <span class="badge badge-warning text-dark mr-1">Belum Opname</span>
+                            <strong><?= htmlspecialchars($pm['no_upload']) ?></strong>
+                            <span class="text-dark ml-1"><?= htmlspecialchars($pm_akun) ?></span>
+                            <span class="text-muted ml-2">Periode: <?= htmlspecialchars($pm_per) ?></span>
+                            <span class="text-primary font-weight-bold ml-2">Saldo Akhir: Rp <?= number_format((float)$pm['saldo_akhir'], 0, ',', '.') ?></span>
+                        </div>
+                        <div class="d-flex align-items-center" style="gap:6px;">
+                            <button type="button" class="btn btn-sm btn-outline-secondary font-weight-bold" onclick="openMutasiDetailModal(<?= (int)$pm['id_upload'] ?>)">
+                                <i class="fas fa-list-alt mr-1"></i> Rincian
+                            </button>
+                            <?php if ($auth->hasPermission('acc_cash_opname', 'create')): ?>
+                            <a href="create.php?id_mutasi_upload=<?= (int)$pm['id_upload'] ?>" class="btn btn-sm btn-primary font-weight-bold">
+                                <i class="fas fa-clipboard-check mr-1"></i> Opname Sekarang
+                            </a>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            </div>
             <?php endif; ?>
 
             <!-- Stats Bar -->
@@ -358,19 +399,20 @@ if ($has_global) {
                         <table class="table table-hover mb-0 table-co">
                             <thead>
                                 <tr>
-                                    <th width="20%">No Upload &amp; Kas / COA</th>
-                                    <th width="16%">Rentang Periode</th>
-                                    <th width="18%">Bank / Rekening &amp; Peruntukan</th>
-                                    <th width="12%" class="text-right">Uang Masuk</th>
-                                    <th width="12%" class="text-right">Uang Keluar</th>
-                                    <th width="13%" class="text-right">Saldo Akhir</th>
-                                    <th width="9%" class="text-center">Rincian</th>
+                                    <th width="18%">No Upload &amp; Kas / COA</th>
+                                    <th width="14%">Rentang Periode</th>
+                                    <th width="16%">Bank / Rekening &amp; Peruntukan</th>
+                                    <th width="11%" class="text-right">Uang Masuk</th>
+                                    <th width="11%" class="text-right">Uang Keluar</th>
+                                    <th width="11%" class="text-right">Saldo Akhir</th>
+                                    <th width="11%" class="text-center">Status Opname</th>
+                                    <th width="8%" class="text-center">Rincian</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php if (empty($mutasi_uploads)): ?>
                                     <tr>
-                                        <td colspan="7" class="text-center py-4 text-muted">
+                                        <td colspan="8" class="text-center py-4 text-muted">
                                             <i class="fas fa-folder-open mr-1"></i> Belum ada data mutasi rekening yang diupload untuk cabang ini.
                                         </td>
                                     </tr>
@@ -403,6 +445,19 @@ if ($has_global) {
                                         </td>
                                         <td class="text-right font-weight-bold text-primary" style="white-space:nowrap;">
                                             Rp <?= number_format((float)$mu['saldo_akhir'], 0, ',', '.') ?>
+                                        </td>
+                                        <td class="text-center">
+                                            <?php if (!empty($mu['linked_id_opname'])): ?>
+                                                <a href="detail.php?id=<?= (int)$mu['linked_id_opname'] ?>" class="badge badge-success px-2 py-1" title="Lihat Cash Opname terkait">
+                                                    <i class="fas fa-check mr-1"></i> Sudah Opname
+                                                </a>
+                                                <br><small class="text-muted font-weight-bold"><?= htmlspecialchars($mu['linked_no_opname']) ?></small>
+                                            <?php else: ?>
+                                                <span class="badge badge-warning text-dark px-2 py-1">Belum Opname</span>
+                                                <?php if ($auth->hasPermission('acc_cash_opname', 'create')): ?>
+                                                    <br><a href="create.php?id_mutasi_upload=<?= (int)$mu['id_upload'] ?>" class="btn btn-xs btn-primary mt-1 font-weight-bold" style="font-size:11px; padding:2px 8px;">Opname</a>
+                                                <?php endif; ?>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-center">
                                             <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="openMutasiDetailModal(<?= (int)$mu['id_upload'] ?>)">

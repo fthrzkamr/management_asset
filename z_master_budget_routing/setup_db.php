@@ -1,5 +1,11 @@
 <?php
 require_once __DIR__ . '/../dist/config/config.php';
+require_once __DIR__ . '/../dist/config/auth_helper.php';
+$auth = new AuthHelper($conn);
+if (!$auth->isLoggedIn() || !$auth->isSuperAdmin()) {
+    header("Location: ../login.php");
+    exit();
+}
 
 echo "<h3>Setup Database - Budget Routing</h3>";
 
