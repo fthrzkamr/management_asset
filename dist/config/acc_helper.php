@@ -88,6 +88,7 @@ if (!function_exists('init_acc_fase3_db')) {
             id_upload INT(11) NOT NULL AUTO_INCREMENT,
             no_upload VARCHAR(50) NOT NULL UNIQUE,
             id_coa INT(11) NULL,
+            id_budget INT(11) NULL,
             id_cabang_ppx INT(11) NOT NULL DEFAULT 0,
             nama_kas_cabang VARCHAR(150) NOT NULL,
             periode_awal DATE NOT NULL,
@@ -108,6 +109,7 @@ if (!function_exists('init_acc_fase3_db')) {
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id_upload),
             KEY (id_coa),
+            KEY (id_budget),
             KEY (id_cabang_ppx),
             KEY (periode_awal),
             KEY (periode_akhir)
@@ -120,6 +122,10 @@ if (!function_exists('init_acc_fase3_db')) {
             @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload ADD COLUMN id_coa INT(11) NULL AFTER no_upload, ADD KEY idx_mutasi_coa (id_coa)");
             @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload MODIFY COLUMN id_cabang_ppx INT(11) NOT NULL DEFAULT 0");
             @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload MODIFY COLUMN nama_kas_cabang VARCHAR(150) NOT NULL");
+        }
+        $chk_mu_bgt = @mysqli_query($conn, "SHOW COLUMNS FROM acc_mutasi_upload LIKE 'id_budget'");
+        if ($chk_mu_bgt && mysqli_num_rows($chk_mu_bgt) === 0) {
+            @mysqli_query($conn, "ALTER TABLE acc_mutasi_upload ADD COLUMN id_budget INT(11) NULL AFTER id_coa, ADD KEY idx_mutasi_budget (id_budget)");
         }
 
         $sql_mut_up_det = "CREATE TABLE IF NOT EXISTS acc_mutasi_upload_detail (
@@ -146,6 +152,7 @@ if (!function_exists('init_acc_fase3_db')) {
             id_cabang_ppx INT(11) NOT NULL,
             id_coa_kas INT(11) NULL,
             id_mutasi_upload INT(11) NULL,
+            id_budget INT(11) NULL,
             tanggal_opname DATE NOT NULL,
             periode_minggu VARCHAR(50) NOT NULL,
             saldo_buku DECIMAL(15,2) NOT NULL DEFAULT 0.00,
@@ -167,6 +174,7 @@ if (!function_exists('init_acc_fase3_db')) {
             KEY (tanggal_opname),
             KEY (id_coa_kas),
             KEY (id_mutasi_upload),
+            KEY (id_budget),
             KEY (id_jurnal_penyesuaian)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
         @mysqli_query($conn, $sql_co);
@@ -174,6 +182,10 @@ if (!function_exists('init_acc_fase3_db')) {
         $chk_co_mut = @mysqli_query($conn, "SHOW COLUMNS FROM acc_cash_opname LIKE 'id_mutasi_upload'");
         if ($chk_co_mut && mysqli_num_rows($chk_co_mut) === 0) {
             @mysqli_query($conn, "ALTER TABLE acc_cash_opname ADD COLUMN id_mutasi_upload INT(11) NULL AFTER id_coa_kas, ADD KEY idx_co_mutasi_upload (id_mutasi_upload)");
+        }
+        $chk_co_bgt = @mysqli_query($conn, "SHOW COLUMNS FROM acc_cash_opname LIKE 'id_budget'");
+        if ($chk_co_bgt && mysqli_num_rows($chk_co_bgt) === 0) {
+            @mysqli_query($conn, "ALTER TABLE acc_cash_opname ADD COLUMN id_budget INT(11) NULL AFTER id_mutasi_upload, ADD KEY idx_co_budget (id_budget)");
         }
 
         // 5. Table acc_jurnal_header (Header Jurnal Umum / Otomatis)

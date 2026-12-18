@@ -28,11 +28,13 @@ $q = mysqli_query($conn, "
     SELECT co.*, pmc.nama_cabang, pmc.kode_cabang, pmc.alamat,
            kc.kode_akun AS kode_kas, kc.nama_akun AS nama_kas,
            mu.no_upload AS mutasi_no_upload,
+           mb.budget_name, mb.total_allocation AS budget_total_allocation,
            u1.nama_user AS pembuat, u2.nama_user AS approver
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
     LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
     LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
+    LEFT JOIN ppx_monthly_budget mb ON COALESCE(co.id_budget, mu.id_budget) = mb.id_budget
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     WHERE co.id_opname = $id_opname
@@ -154,6 +156,13 @@ $tgl_indo = date('d', $tgl_obj) . ' ' . $bulan_names[(int)date('m', $tgl_obj)] .
             <td>:</td>
             <td><?= htmlspecialchars($op['petugas_opname']) ?></td>
         </tr>
+        <?php if (!empty($op['budget_name'])): ?>
+        <tr>
+            <td class="meta-label">Sumber Anggaran</td>
+            <td>:</td>
+            <td colspan="4"><strong><?= htmlspecialchars($op['budget_name']) ?></strong> (Rp <?= number_format((float)$op['budget_total_allocation'], 0, ',', '.') ?>)</td>
+        </tr>
+        <?php endif; ?>
     </table>
 
     <h4 style="font-size: 13.5px; font-weight: 700; margin-bottom: 8px; color: #0f172a; text-transform: uppercase;">

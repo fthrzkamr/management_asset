@@ -718,7 +718,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                         <i class="fas fa-layer-group mr-1 text-warning"></i>
                         <strong>Alokasi Dana Bertahap:</strong> Master Anggaran baru menyalurkan
                         <strong>Rp <?= number_format($dana_cair_master, 0, ',', '.') ?></strong>
-                        dari total pagu pengajuan <strong>Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></strong>.
+                        dari total pengajuan anggaran <strong>Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></strong>.
                         Sisa <strong>Rp <?= number_format($sisa_menunggu_master, 0, ',', '.') ?></strong> menunggu penyaluran tahap berikutnya.
                     </div>
                     <span class="badge badge-warning text-dark px-2 py-1" style="font-size:11px;">Maks. BKK aktif: Rp <?= number_format($dana_cair_master, 0, ',', '.') ?></span>
@@ -734,7 +734,7 @@ $total_over_budget = $total_alokasi_budget > 0 && $net_approved_budget > $total_
                                     <div class="sc-label"><?= $is_bertahap ? 'Dana Cair (Bertahap)' : 'Total Alokasi Anggaran' ?></div>
                                     <div class="sc-value">Rp <?= number_format($total_alokasi_budget, 0, ',', '.') ?></div>
                                     <?php if ($is_bertahap): ?>
-                                        <div class="sc-sub font-weight-bold" style="color:#b45309;"><i class="fa-solid fa-coins mr-1"></i>Dari Pagu Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></div>
+                                        <div class="sc-sub font-weight-bold" style="color:#b45309;"><i class="fa-solid fa-coins mr-1"></i>Dari Anggaran Rp <?= number_format($total_pagu_pengajuan, 0, ',', '.') ?></div>
                                     <?php elseif ($budget['review_decision'] === 'Dikoreksi'): ?>
                                         <div class="sc-sub" style="color:#b45309;"><i class="fa-solid fa-pen mr-1"></i>Dikoreksi Finance dari pengajuan Rp <?= number_format($total_alokasi_asli, 0, ',', '.') ?></div>
                                     <?php endif; ?>

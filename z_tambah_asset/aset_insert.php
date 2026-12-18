@@ -1,7 +1,6 @@
 <?php
 // filepath: c:\xampp\htdocs\asset_dfm\aset_insert.php
 include '../dist/config/config.php';
-require_once '../dist/config/SentinelDeskSync.php';
 require_once '../dist/config/image_helper.php';
 date_default_timezone_set('Asia/Jakarta');
 
@@ -138,10 +137,6 @@ $sql = "INSERT INTO asset_dfm (
 $insert = mysqli_query($conn, $sql);
 
 if ($insert) {
-    // Best-effort push to SentinelDesk - see SentinelDeskSync.php. Never
-    // blocks or alters this success response even if it fails.
-    sentineldesk_sync_asset($kode_aset, $kondisi, $status_barang, $user_pemakai, $lokasi_nama, $nama_aset, $merk, $spesifikasi, $lokasi_detail);
-
     $_SESSION['success'] = "Data aset berhasil disimpan dengan kode $kode_aset" . ($foto_asset ? " (Foto: $foto_asset)" : '');
     header("Location: dashboard.php");
     exit;

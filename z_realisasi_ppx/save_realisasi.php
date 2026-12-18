@@ -447,7 +447,7 @@ if ($action === 'draft') {
         // <= 5jt dan tidak over budget: Auto-approved!
         $status_baru = 'Disetujui';
         $is_auto_approved = true;
-        $catatan_auto_approval = 'Disetujui Otomatis (<= Rp 5.000.000 & dalam pagu anggaran)';
+        $catatan_auto_approval = 'Disetujui Otomatis (<= Rp 5.000.000 & dalam anggaran)';
     } else {
         $status_baru = 'Menunggu Approval';
         $threshold_reasons = $threshold['reasons'];
@@ -698,7 +698,7 @@ try {
         if ($is_bkm_kategori && $first_bkm_kat_raw === 'Anggaran Kas Besar') {
             $_SESSION['success'] = "BKM Anggaran Kas Besar ($no_transaksi) sebesar Rp " . number_format($total_input_nominal, 0, ',', '.') . " berhasil disimpan. Realisasi (BKK) sekarang sudah aktif dan dapat digunakan!";
         } elseif ($is_auto_approved) {
-            $_SESSION['success'] = "Transaksi $jenis_transaksi ($no_transaksi) berhasil disimpan dan DISETUJUI OTOMATIS (nominal <= Rp 5.000.000 & dalam alokasi pagu anggaran).";
+            $_SESSION['success'] = "Transaksi $jenis_transaksi ($no_transaksi) berhasil disimpan dan DISETUJUI OTOMATIS (nominal <= Rp 5.000.000 & dalam alokasi anggaran).";
         } else {
             $reason_txt = !empty($threshold_reasons) ? ' (' . implode('; ', $threshold_reasons) . ')' : '';
             $_SESSION['success'] = "Transaksi $jenis_transaksi ($no_transaksi) berhasil dikirim dan MENUNGGU APPROVAL ASMEN FINANCE$reason_txt.";

@@ -220,7 +220,7 @@ $period_display = date('F Y', strtotime($budget['period_year'] . '-' . $budget['
                                                 <h6><?= $is_bertahap_det ? 'Dana Cair (Bertahap)' : 'Total Alokasi' ?></h6>
                                                 <h4 class="text-primary">Rp <?= number_format($eff_alloc_det, 0, ',', '.') ?></h4>
                                                 <?php if ($is_bertahap_det): ?>
-                                                    <small class="text-muted">dari Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                                    <small class="text-muted">dari Anggaran Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
                                                 <?php endif; ?>
                                             </div>
                                         </div>

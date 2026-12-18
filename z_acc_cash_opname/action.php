@@ -47,6 +47,7 @@ if ($action === 'save_opname') {
     $id_cabang_ppx      = (int)($_POST['id_cabang_ppx'] ?? 0);
     $id_coa_kas         = (int)($_POST['id_coa_kas'] ?? 0);
     $id_mutasi_upload   = (int)($_POST['id_mutasi_upload'] ?? 0);
+    $id_budget          = (int)($_POST['id_budget'] ?? 0);
     $tanggal_opname     = trim($_POST['tanggal_opname'] ?? date('Y-m-d'));
     $periode_minggu     = trim($_POST['periode_minggu'] ?? '');
     $petugas_opname     = trim($_POST['petugas_opname'] ?? '');
@@ -90,6 +91,9 @@ if ($action === 'save_opname') {
         $saldo_buku = round((float)$mut_info['saldo'], 2);
         if ($id_coa_kas <= 0 && !empty($mut_info['id_coa'])) {
             $id_coa_kas = (int)$mut_info['id_coa'];
+        }
+        if ($id_budget <= 0 && !empty($mut_info['id_budget'])) {
+            $id_budget = (int)$mut_info['id_budget'];
         }
 
         // Cegah 1 file mutasi dipakai oleh lebih dari 1 Cash Opname agar data tidak saling menimpa
@@ -170,6 +174,7 @@ if ($action === 'save_opname') {
     $tgl_esc     = mysqli_real_escape_string($conn, $tanggal_opname);
     $coa_sql     = $id_coa_kas > 0 ? $id_coa_kas : "NULL";
     $mut_sql     = $id_mutasi_upload > 0 ? $id_mutasi_upload : "NULL";
+    $budget_sql  = $id_budget > 0 ? $id_budget : "NULL";
 
     if ($id_opname > 0) {
         $foto_clause = $uploaded_foto ? ", bukti_foto = '" . mysqli_real_escape_string($conn, $uploaded_foto) . "'" : "";
@@ -177,6 +182,7 @@ if ($action === 'save_opname') {
                     id_cabang_ppx = $id_cabang_ppx,
                     id_coa_kas = $coa_sql,
                     id_mutasi_upload = $mut_sql,
+                    id_budget = $budget_sql,
                     tanggal_opname = '$tgl_esc',
                     periode_minggu = '$periode_esc',
                     saldo_buku = $saldo_buku,
@@ -204,8 +210,8 @@ if ($action === 'save_opname') {
         $app_at_sql = ($sub_status === 'Disetujui') ? "NOW()" : "NULL";
 
         $sql = "INSERT INTO acc_cash_opname 
-            (no_opname, id_cabang_ppx, id_coa_kas, id_mutasi_upload, tanggal_opname, periode_minggu, saldo_buku, saldo_fisik, selisih, keterangan_selisih, rincian_pecahan_json, petugas_opname, saksi_opname, bukti_foto, status, approved_by, approved_at, created_by)
-            VALUES ('$no_opname', $id_cabang_ppx, $coa_sql, $mut_sql, '$tgl_esc', '$periode_esc', $saldo_buku, $saldo_fisik, $selisih, '$ket_esc', '" . mysqli_real_escape_string($conn, $pecahan_json) . "', '$petugas_esc', '$saksi_esc', $foto_sql, '$sub_status', $app_by_sql, $app_at_sql, $user_id)";
+            (no_opname, id_cabang_ppx, id_coa_kas, id_mutasi_upload, id_budget, tanggal_opname, periode_minggu, saldo_buku, saldo_fisik, selisih, keterangan_selisih, rincian_pecahan_json, petugas_opname, saksi_opname, bukti_foto, status, approved_by, approved_at, created_by)
+            VALUES ('$no_opname', $id_cabang_ppx, $coa_sql, $mut_sql, $budget_sql, '$tgl_esc', '$periode_esc', $saldo_buku, $saldo_fisik, $selisih, '$ket_esc', '" . mysqli_real_escape_string($conn, $pecahan_json) . "', '$petugas_esc', '$saksi_esc', $foto_sql, '$sub_status', $app_by_sql, $app_at_sql, $user_id)";
         
         if (mysqli_query($conn, $sql)) {
             $saved_id = mysqli_insert_id($conn);

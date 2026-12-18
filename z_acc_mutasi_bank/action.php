@@ -26,6 +26,7 @@ if ($action === 'upload_mutasi') {
     }
 
     $id_coa        = (int)($_POST['id_coa'] ?? 0);
+    $id_budget     = (int)($_POST['id_budget'] ?? 0);
     $periode_awal  = trim($_POST['periode_awal'] ?? '');
     $periode_akhir = trim($_POST['periode_akhir'] ?? '');
 
@@ -138,6 +139,29 @@ if ($action === 'upload_mutasi') {
         }
         $total_rows = count($details);
 
+        // Jika sumber anggaran bulanan belum dipilih manual, otomatis cocokkan berdasarkan cabang & periode mutasi
+        if ($id_budget <= 0 && $id_cabang_ppx > 0) {
+            $b_yr = (int)date('Y', strtotime($periode_awal));
+            $b_mo = (int)date('n', strtotime($periode_awal));
+            $qb_auto = mysqli_query($conn, "
+                SELECT mb.id_budget
+                FROM ppx_monthly_budget mb
+                JOIN user_dfm u ON mb.created_by = u.id_user
+                LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+                JOIN ppx_master_cabang pmc ON (pmc.id_cabang_asset = u.id_cabang OR pmc.nama_cabang = mc.nama_cabang)
+                WHERE pmc.id_cabang_ppx = $id_cabang_ppx
+                  AND mb.period_year = $b_yr
+                  AND mb.period_month = $b_mo
+                  AND mb.status NOT IN ('Draft', 'Rejected')
+                ORDER BY (mb.status = 'Active') DESC, mb.id_budget DESC
+                LIMIT 1
+            ");
+            if ($qb_auto && $rb_auto = mysqli_fetch_assoc($qb_auto)) {
+                $id_budget = (int)$rb_auto['id_budget'];
+            }
+        }
+        $id_budget_param = $id_budget > 0 ? $id_budget : null;
+
         // Generate no_upload unik: MUT/1101-11-01/2026/12/0001
         $ym_y = date('Y', strtotime($periode_awal));
         $ym_m = date('m', strtotime($periode_awal));
@@ -155,16 +179,17 @@ if ($action === 'upload_mutasi') {
 
         $stmt_h = mysqli_prepare($conn, "
             INSERT INTO acc_mutasi_upload
-                (no_upload, id_coa, id_cabang_ppx, nama_kas_cabang, periode_awal, periode_akhir,
+                (no_upload, id_coa, id_budget, id_cabang_ppx, nama_kas_cabang, periode_awal, periode_akhir,
                  judul_mutasi, nomor_rekening, nama_bank, cabang_bank, atas_nama, peruntukan,
                  file_name, original_file_name, total_rows, total_masuk, total_keluar, saldo_akhir, created_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         mysqli_stmt_bind_param(
             $stmt_h,
-            'siisssssssssssidddi',
+            'siiisssssssssssidddi',
             $no_upload,
             $id_coa,
+            $id_budget_param,
             $id_cabang_ppx,
             $nama_kas_cabang,
             $periode_awal,

@@ -117,105 +117,6 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
         </div>
         <?php endif; ?>
 
-        <!-- Summary Statistics -->
-        <div class="row">
-            <?php
-            $total_in = 0;
-            $total_out = 0;
-            $total_balance = 0;
-            foreach ($masterBudgets as $budget) {
-                $total_in += $budget['amount_in'];
-                $total_out += $budget['amount_out'];
-                $total_balance += $budget['balance'];
-            }
-            $usage_percentage = $total_in > 0 ? ($total_out / $total_in * 100) : 0;
-            ?>
-            
-            <div class="col-xl-3 col-sm-6 col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <div class="dash-widget-header">
-                            <span class="dash-widget-icon text-primary border-primary">
-                                <i class="fas fa-arrow-down"></i>
-                            </span>
-                            <div class="dash-count">
-                                <h3>Rp <?= number_format($total_in, 0, ',', '.') ?></h3>
-                            </div>
-                        </div>
-                        <div class="dash-widget-info">
-                            <h6 class="text-muted">Total Pemasukan</h6>
-                            <div class="progress progress-sm">
-                                <div class="progress-bar bg-primary" style="width: 100%"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-xl-3 col-sm-6 col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <div class="dash-widget-header">
-                            <span class="dash-widget-icon text-danger border-danger">
-                                <i class="fas fa-arrow-up"></i>
-                            </span>
-                            <div class="dash-count">
-                                <h3>Rp <?= number_format($total_out, 0, ',', '.') ?></h3>
-                            </div>
-                        </div>
-                        <div class="dash-widget-info">
-                            <h6 class="text-muted">Total Pengeluaran</h6>
-                            <div class="progress progress-sm">
-                                <div class="progress-bar bg-danger" style="width: <?= $usage_percentage ?>%"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-xl-3 col-sm-6 col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <div class="dash-widget-header">
-                            <span class="dash-widget-icon text-success border-success">
-                                <i class="fas fa-wallet"></i>
-                            </span>
-                            <div class="dash-count">
-                                <h3>Rp <?= number_format($total_balance, 0, ',', '.') ?></h3>
-                            </div>
-                        </div>
-                        <div class="dash-widget-info">
-                            <h6 class="text-muted">Saldo Tersedia</h6>
-                            <div class="progress progress-sm">
-                                <div class="progress-bar bg-success" style="width: <?= 100 - $usage_percentage ?>%"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-xl-3 col-sm-6 col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <div class="dash-widget-header">
-                            <span class="dash-widget-icon text-info border-info">
-                                <i class="fas fa-chart-pie"></i>
-                            </span>
-                            <div class="dash-count">
-                                <h3><?= number_format($usage_percentage, 2) ?>%</h3>
-                            </div>
-                        </div>
-                        <div class="dash-widget-info">
-                            <h6 class="text-muted">Persentase Terpakai</h6>
-                            <div class="progress progress-sm">
-                                <div class="progress-bar bg-info" style="width: <?= $usage_percentage ?>%"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        
         <!-- Master Budget Table -->
         <div class="row">
             <div class="col-sm-12">
@@ -250,7 +151,7 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
                                         <div class="small text-primary font-weight-bold"><i class="far fa-calendar-alt mr-1"></i><?= htmlspecialchars($mb_period_lbl) ?></div>
                                     <?php endif; ?>
                                 </td>
-                                <td><?= date('d/m/Y', strtotime($budget['tanggal'])) ?></td>
+                                <td data-order="<?= htmlspecialchars(date('Y-m-d H:i:s', strtotime($budget['tanggal']))) ?>"><?= date('d/m/Y', strtotime($budget['tanggal'])) ?></td>
                                 <td>
                                     <?php
                                     $kat = $budget['kategori'] ?? null;
@@ -346,15 +247,20 @@ $error_message = isset($_GET['error']) ? $_GET['error'] : '';
                                 <label class="font-weight-bold small mb-1">Periode Bulan <span class="text-danger">*</span></label>
                                 <select name="periode_bulan" id="mb_periode_bulan" class="form-control form-control-sm font-weight-bold" onchange="onMasterPeriodChange()">
                                     <?php
-                                    $cur_m = (int)date('n');
+                                    $def_mb_m = (int)date('n') + 1;
+                                    $def_mb_y = (int)date('Y');
+                                    if ($def_mb_m > 12) {
+                                        $def_mb_m = 1;
+                                        $def_mb_y++;
+                                    }
                                     foreach ($bulan_names_mb as $b_num => $b_str): ?>
-                                        <option value="<?= $b_num ?>" <?= $b_num === $cur_m ? 'selected' : '' ?>><?= $b_str ?></option>
+                                        <option value="<?= $b_num ?>" <?= $b_num === $def_mb_m ? 'selected' : '' ?>><?= $b_str ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
                             <div class="col-md-3 mb-2">
                                 <label class="font-weight-bold small mb-1">Tahun <span class="text-danger">*</span></label>
-                                <input type="number" name="periode_tahun" id="mb_periode_tahun" class="form-control form-control-sm font-weight-bold" value="<?= (int)date('Y') ?>" required onchange="onMasterPeriodChange()">
+                                <input type="number" name="periode_tahun" id="mb_periode_tahun" class="form-control form-control-sm font-weight-bold" value="<?= $def_mb_y ?>" required onchange="onMasterPeriodChange()">
                             </div>
                             <div class="col-md-4 mb-2">
                                 <label class="font-weight-bold small mb-1">Tanggal Master <span class="text-danger">*</span></label>
@@ -688,7 +594,7 @@ $(document).ready(function() {
                 "previous": "&laquo;"
             }
         },
-        "order": [[3, 'desc']], // Sort by tanggal descending (geser karena kolom Kategori ditambah)
+        "order": [[2, 'desc']], // Sort by Tanggal descending (data-order ISO datetime)
         "columnDefs": [
             { "orderable": false, "targets": 9 }, // Disable sorting on Aksi column
             { "className": "text-center", "targets": [0, 7, 9] },
@@ -790,7 +696,7 @@ function escMbHtml(s) {
 
 function loadPeriodSubmissions() {
     var bln = parseInt($('#mb_periode_bulan').val(), 10) || 1;
-    var thn = parseInt($('#mb_periode_tahun').val(), 10) || <?= (int)date('Y') ?>;
+    var thn = parseInt($('#mb_periode_tahun').val(), 10) || <?= $def_mb_y ?>;
 
     $('#sub_count_badge').text('Memuat...');
     $('#sub_preview_list').html('<div class="text-muted py-1"><i class="fas fa-spinner fa-spin mr-1"></i> Memuat pengajuan periode ini...</div>');

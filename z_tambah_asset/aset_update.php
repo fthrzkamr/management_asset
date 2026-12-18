@@ -1,7 +1,6 @@
 <?php
 // filepath: c:\xampp\htdocs\asset_dfm\aset_update.php
 include('../dist/config/config.php');
-require_once('../dist/config/SentinelDeskSync.php');
 require_once('../dist/config/image_helper.php');
 date_default_timezone_set('Asia/Jakarta');
 
@@ -119,10 +118,6 @@ if ($update) {
             @unlink($old_photo_path);
         }
     }
-
-    // Best-effort push to SentinelDesk - see SentinelDeskSync.php. Never
-    // blocks or alters this success response even if it fails.
-    sentineldesk_sync_asset($kode_aset_lama, $kondisi, $status_barang, $user_pemakai, $lokasi, $nama_aset, $merk, $spesifikasi, $lokasi_detail);
 
     $success_message = "Data asset berhasil diupdate!";
 

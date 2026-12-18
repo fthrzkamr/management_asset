@@ -30,12 +30,14 @@ $q = mysqli_query($conn, "
            kc.kode_akun AS kode_kas, kc.nama_akun AS nama_kas,
            mu.no_upload AS mutasi_no_upload, mu.periode_awal AS mutasi_awal, mu.periode_akhir AS mutasi_akhir,
            mu.nama_bank AS mutasi_bank, mu.nomor_rekening AS mutasi_rek,
+           mb.budget_name, mb.total_allocation AS budget_total_allocation,
            u1.nama_user AS pembuat, u2.nama_user AS approver,
            jh.no_jurnal
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
     LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
     LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
+    LEFT JOIN ppx_monthly_budget mb ON COALESCE(co.id_budget, mu.id_budget) = mb.id_budget
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     LEFT JOIN acc_jurnal_header jh ON co.id_jurnal_penyesuaian = jh.id_jurnal
@@ -146,7 +148,7 @@ $sel = (float)$opname['selisih'];
                                 </div>
                             </div>
 
-                            <?php if (!empty($opname['nama_kas']) || !empty($opname['mutasi_no_upload'])): ?>
+                            <?php if (!empty($opname['nama_kas']) || !empty($opname['mutasi_no_upload']) || !empty($opname['budget_name'])): ?>
                             <div class="row mb-3">
                                 <?php if (!empty($opname['nama_kas'])): ?>
                                 <div class="col-md-6">
@@ -166,6 +168,13 @@ $sel = (float)$opname['selisih'];
                                         <?php endif; ?>
                                     </div>
                                     <small class="text-muted d-block"><?= htmlspecialchars($opname['mutasi_bank'] ?: '') ?> <?= htmlspecialchars($opname['mutasi_rek'] ?: '') ?> (<?= date('d/m/Y', strtotime($opname['mutasi_awal'])) ?> - <?= date('d/m/Y', strtotime($opname['mutasi_akhir'])) ?>)</small>
+                                </div>
+                                <?php endif; ?>
+                                <?php if (!empty($opname['budget_name'])): ?>
+                                <div class="col-md-12 mt-2">
+                                    <small class="text-muted font-weight-bold d-block">Sumber Anggaran Bulanan</small>
+                                    <strong class="text-info"><i class="fas fa-wallet mr-1"></i><?= htmlspecialchars($opname['budget_name']) ?></strong>
+                                    <span class="text-muted small ml-1">(Rp <?= number_format((float)$opname['budget_total_allocation'], 0, ',', '.') ?>)</span>
                                 </div>
                                 <?php endif; ?>
                             </div>

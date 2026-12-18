@@ -197,7 +197,7 @@ $error_msg = isset($_GET['error']) ? trim($_GET['error']) : '';
                                                     <td>
                                                         Rp <?= number_format($eff_alok, 0, ',', '.') ?>
                                                         <?php if ($is_bertahap_list): ?>
-                                                            <br><small class="text-warning">Bertahap / Pagu Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
+                                                            <br><small class="text-warning">Bertahap / Anggaran Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
                                                         <?php endif; ?>
                                                     </td>
                                                     <td class="text-danger">Rp <?= number_format($row['total_used'], 0, ',', '.') ?></td>

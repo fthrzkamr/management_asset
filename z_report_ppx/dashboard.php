@@ -400,7 +400,7 @@ rsort($list_tahun);
                                                     <td class="text-right font-weight-bold">
                                                         Rp <?= number_format($row['effective_allocation'], 0, ',', '.') ?>
                                                         <?php if ($is_bertahap_rep): ?>
-                                                            <small class="d-block text-warning font-weight-normal">Bertahap / Pagu Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
+                                                            <small class="d-block text-warning font-weight-normal">Bertahap / Anggaran Rp <?= number_format($row['total_allocation'], 0, ',', '.') ?></small>
                                                         <?php endif; ?>
                                                     </td>
                                                     <td class="text-right text-danger">Rp <?= number_format($row['total_used'], 0, ',', '.') ?></td>

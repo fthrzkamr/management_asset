@@ -384,7 +384,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                                 <td class="text-right">
                                                     Rp <?= number_format($budget['sum_allocation'], 0, ',', '.') ?>
                                                     <?php if ($is_bertahap_ur): ?>
-                                                        <small class="d-block text-warning">Bertahap / Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                                        <small class="d-block text-warning">Bertahap / Anggaran Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
                                                     <?php endif; ?>
                                                 </td>
                                                 <td class="text-right text-warning font-weight-bold">Rp <?= number_format($budget['sum_used'], 0, ',', '.') ?></td>

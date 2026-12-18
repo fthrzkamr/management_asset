@@ -56,16 +56,35 @@ $where_sql = implode(' AND ', $where);
 
 $upload_rows = [];
 $up_q = mysqli_query($conn, "
-    SELECT mu.*, u.nama_user AS nama_uploader, coa.kode_akun AS coa_kode, coa.nama_akun AS coa_nama
+    SELECT mu.*, u.nama_user AS nama_uploader, coa.kode_akun AS coa_kode, coa.nama_akun AS coa_nama,
+           mb.budget_name, mb.period_month AS budget_period_month, mb.period_year AS budget_period_year, mb.total_allocation AS budget_total_allocation
     FROM acc_mutasi_upload mu
     LEFT JOIN user_dfm u ON mu.created_by = u.id_user
     LEFT JOIN acc_coa coa ON mu.id_coa = coa.id_coa
+    LEFT JOIN ppx_monthly_budget mb ON mu.id_budget = mb.id_budget
     WHERE $where_sql
     ORDER BY mu.created_at DESC, mu.id_upload DESC
 ");
 if ($up_q) {
     while ($r = mysqli_fetch_assoc($up_q)) {
         $upload_rows[] = $r;
+    }
+}
+
+$budget_options = [];
+$bgt_q = mysqli_query($conn, "
+    SELECT mb.id_budget, mb.budget_name, mb.period_month, mb.period_year, mb.total_allocation, mb.status,
+           COALESCE(mc.nama_cabang, '') AS nama_cabang
+    FROM ppx_monthly_budget mb
+    JOIN user_dfm u ON mb.created_by = u.id_user
+    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+    WHERE mb.status NOT IN ('Draft', 'Rejected')
+    ORDER BY (mb.status = 'Active') DESC, mb.period_year DESC, mb.period_month DESC, mb.id_budget DESC
+    LIMIT 100
+");
+if ($bgt_q) {
+    while ($b = mysqli_fetch_assoc($bgt_q)) {
+        $budget_options[] = $b;
     }
 }
 ?>
@@ -211,6 +230,9 @@ if ($up_q) {
                                         <td>
                                             <strong><?= htmlspecialchars($akun_disp) ?></strong>
                                             <div class="small text-muted font-monospace"><?= htmlspecialchars($up['no_upload']) ?></div>
+                                            <?php if (!empty($up['budget_name'])): ?>
+                                                <div class="small text-primary font-weight-bold"><i class="fas fa-wallet mr-1"></i><?= htmlspecialchars($up['budget_name']) ?> (Rp <?= number_format((float)$up['budget_total_allocation'], 0, ',', '.') ?>)</div>
+                                            <?php endif; ?>
                                         </td>
                                         <td style="white-space:nowrap;">
                                             <span class="font-weight-bold text-dark">
@@ -280,6 +302,18 @@ if ($up_q) {
                         <?php foreach ($coa_kas_list as $cb): ?>
                             <option value="<?= (int)$cb['id_coa'] ?>">
                                 <?= htmlspecialchars($cb['kode_akun'] . ' - ' . $cb['nama_akun']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="small font-weight-bold text-dark">Sumber Anggaran Bulanan <small class="text-muted font-weight-normal">(Opsional — otomatis cocokkan cabang &amp; periode)</small></label>
+                    <select name="id_budget" class="form-control form-control-sm">
+                        <option value="0">-- Otomatis Cocokkan Cabang &amp; Periode --</option>
+                        <?php foreach ($budget_options as $bo): ?>
+                            <option value="<?= (int)$bo['id_budget'] ?>">
+                                [<?= htmlspecialchars($bo['nama_cabang'] ?: '-') ?>] <?= htmlspecialchars($bo['budget_name']) ?> — Rp <?= number_format((float)$bo['total_allocation'], 0, ',', '.') ?> (<?= htmlspecialchars($bo['status']) ?>)
                             </option>
                         <?php endforeach; ?>
                     </select>

@@ -49,11 +49,13 @@ $opnames_q = mysqli_query($conn, "
            u1.nama_user AS pembuat, u2.nama_user AS approver,
            jh.no_jurnal,
            mu.no_upload AS mutasi_no_upload,
+           mb.budget_name, mb.total_allocation AS budget_total_allocation,
            kc.kode_akun AS coa_kode, kc.nama_akun AS coa_nama
     FROM acc_cash_opname co
     JOIN ppx_master_cabang pmc ON co.id_cabang_ppx = pmc.id_cabang_ppx
     LEFT JOIN acc_coa kc ON co.id_coa_kas = kc.id_coa
     LEFT JOIN acc_mutasi_upload mu ON co.id_mutasi_upload = mu.id_upload
+    LEFT JOIN ppx_monthly_budget mb ON COALESCE(co.id_budget, mu.id_budget) = mb.id_budget
     LEFT JOIN user_dfm u1 ON co.created_by = u1.id_user
     LEFT JOIN user_dfm u2 ON co.approved_by = u2.id_user
     LEFT JOIN acc_jurnal_header jh ON co.id_jurnal_penyesuaian = jh.id_jurnal
@@ -198,6 +200,9 @@ $pending_mutasi_uploads = array_values(array_filter($mutasi_uploads, function($m
                             <span class="badge badge-warning text-dark mr-1">Belum Opname</span>
                             <strong><?= htmlspecialchars($pm['no_upload']) ?></strong>
                             <span class="text-dark ml-1"><?= htmlspecialchars($pm_akun) ?></span>
+                            <?php if (!empty($pm['budget_name'])): ?>
+                                <span class="badge badge-light border text-primary ml-1"><i class="fas fa-wallet mr-1"></i><?= htmlspecialchars($pm['budget_name']) ?></span>
+                            <?php endif; ?>
                             <span class="text-muted ml-2">Periode: <?= htmlspecialchars($pm_per) ?></span>
                             <span class="text-primary font-weight-bold ml-2">Saldo Akhir: Rp <?= number_format((float)$pm['saldo_akhir'], 0, ',', '.') ?></span>
                         </div>
@@ -216,34 +221,6 @@ $pending_mutasi_uploads = array_values(array_filter($mutasi_uploads, function($m
                 </div>
             </div>
             <?php endif; ?>
-
-            <!-- Stats Bar -->
-            <div class="row mb-4">
-                <div class="col-md-3 col-6 mb-2">
-                    <div class="stat-card">
-                        <div class="stat-label"><i class="fas fa-clipboard-check mr-1 text-primary"></i> Total Pemeriksaan</div>
-                        <div class="stat-val"><?= count($opnames) ?></div>
-                    </div>
-                </div>
-                <div class="col-md-3 col-6 mb-2">
-                    <div class="stat-card">
-                        <div class="stat-label"><i class="fas fa-check-circle mr-1 text-success"></i> Kas Klop (Rp 0)</div>
-                        <div class="stat-val text-success"><?= $cnt_klop ?></div>
-                    </div>
-                </div>
-                <div class="col-md-3 col-6 mb-2">
-                    <div class="stat-card">
-                        <div class="stat-label"><i class="fas fa-arrow-down mr-1 text-danger"></i> Selisih Kurang</div>
-                        <div class="stat-val text-danger"><?= $cnt_kurang ?></div>
-                    </div>
-                </div>
-                <div class="col-md-3 col-6 mb-2">
-                    <div class="stat-card">
-                        <div class="stat-label"><i class="fas fa-arrow-up mr-1 text-info"></i> Selisih Lebih</div>
-                        <div class="stat-val text-info"><?= $cnt_lebih ?></div>
-                    </div>
-                </div>
-            </div>
 
             <!-- Filter Bar -->
             <div class="card border-0 shadow-sm mb-4" style="border-radius:10px;">
@@ -336,6 +313,9 @@ $pending_mutasi_uploads = array_values(array_filter($mutasi_uploads, function($m
                                             <?php if (!empty($co['mutasi_no_upload'])): ?>
                                                 <br><small class="text-success font-monospace"><i class="fas fa-link mr-1"></i><?= htmlspecialchars($co['mutasi_no_upload']) ?></small>
                                             <?php endif; ?>
+                                            <?php if (!empty($co['budget_name'])): ?>
+                                                <br><small class="text-info font-weight-bold"><i class="fas fa-wallet mr-1"></i><?= htmlspecialchars($co['budget_name']) ?></small>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-right font-weight-bold text-dark">
                                             Rp <?= number_format((float)$co['saldo_buku'], 0, ',', '.') ?>
@@ -427,6 +407,9 @@ $pending_mutasi_uploads = array_values(array_filter($mutasi_uploads, function($m
                                                 <?= htmlspecialchars($mu['no_upload']) ?>
                                             </a>
                                             <br><small class="text-dark font-weight-bold"><?= htmlspecialchars($akun_lbl) ?></small>
+                                            <?php if (!empty($mu['budget_name'])): ?>
+                                                <br><small class="text-info font-weight-bold"><i class="fas fa-wallet mr-1"></i><?= htmlspecialchars($mu['budget_name']) ?></small>
+                                            <?php endif; ?>
                                         </td>
                                         <td>
                                             <span class="font-weight-bold"><?= htmlspecialchars($per_lbl) ?></span>

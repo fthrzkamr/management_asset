@@ -419,7 +419,7 @@ class MasterBudgetService {
         $query = "SELECT *, 
                   CASE WHEN amount_in > 0 THEN (amount_out / amount_in) * 100 ELSE 0 END AS usage_percentage 
                   FROM master_budget 
-                  ORDER BY tanggal DESC";
+                  ORDER BY tanggal DESC, master_id DESC";
         $result = $this->conn->query($query);
         
         $data = [];

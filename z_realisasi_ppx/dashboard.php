@@ -283,7 +283,7 @@ foreach ($budgets as $mb) {
                                     <span class="val text-primary">
                                         Rp <?= number_format($tot_alloc, 0, ',', '.') ?>
                                         <?php if ($is_bertahap): ?>
-                                            <small class="d-block text-muted font-weight-normal" style="font-size:10px;">dari Pagu Rp <?= number_format($tot_pagu, 0, ',', '.') ?></small>
+                                            <small class="d-block text-muted font-weight-normal" style="font-size:10px;">dari Anggaran Rp <?= number_format($tot_pagu, 0, ',', '.') ?></small>
                                         <?php endif; ?>
                                     </span>
                                 </div>

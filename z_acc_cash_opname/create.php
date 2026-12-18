@@ -78,6 +78,8 @@ foreach ($mutasi_uploads_raw as $mu) {
     $mutasi_uploads[] = $mu;
 }
 
+$branch_budgets_raw = cash_opname_get_branch_budgets($conn, $has_global ? null : $user_cab);
+
 $preselect_upload_id = isset($_GET['id_mutasi_upload']) ? (int)$_GET['id_mutasi_upload'] : 0;
 $preselect_cab_id = 0;
 if ($preselect_upload_id > 0) {
@@ -245,6 +247,18 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                     </small>
                                 </div>
 
+                                <div class="form-group">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="small font-weight-bold mb-0">
+                                            <i class="fas fa-wallet text-primary mr-1"></i> Sumber Anggaran Bulanan
+                                        </label>
+                                        <span class="badge badge-light border text-muted" id="budgetAutoBadge" style="display:none;">Otomatis</span>
+                                    </div>
+                                    <select name="id_budget" id="selectBudgetOpname" class="form-control form-control-sm font-weight-bold">
+                                        <option value="0">-- Tidak tertaut ke Anggaran Bulanan --</option>
+                                    </select>
+                                </div>
+
                                 <div class="row">
                                     <div class="col-md-4 form-group mb-0">
                                         <label class="small font-weight-bold">Tanggal Opname <span class="text-danger">*</span></label>
@@ -346,45 +360,8 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                         </div>
                     </div>
 
-                    <!-- Kolom Kanan: Summary Selisih & Pengesahan -->
+                    <!-- Kolom Kanan: Pemeriksa, Keterangan & Bukti Fisik -->
                     <div class="col-lg-4">
-                        <div class="card border-0 shadow-sm mb-4" style="border-radius:10px;">
-                            <div class="card-header bg-white py-3 border-bottom">
-                                <h5 class="card-title font-weight-bold mb-0 text-dark">
-                                    <i class="fas fa-balance-scale text-info mr-1"></i> Hasil Perbandingan Kas
-                                </h5>
-                            </div>
-                            <div class="card-body">
-                                <div class="summary-box">
-                                    <div class="small font-weight-bold text-muted text-uppercase">Total Fisik / Saldo Riil</div>
-                                    <div class="h3 font-weight-bold text-dark mt-1 mb-3" id="displayTotalFisik">Rp 0</div>
-
-                                    <div class="small font-weight-bold text-muted text-uppercase">Saldo Buku Kas / Mutasi</div>
-                                    <div class="h4 font-weight-bold text-secondary mt-1 mb-3" id="displayTotalBuku">Rp 0</div>
-
-                                    <hr class="my-3">
-
-                                    <div class="small font-weight-bold text-muted text-uppercase">Selisih Kas (Fisik - Buku)</div>
-                                    <div class="h3 font-weight-bold mt-1" id="displaySelisih">Rp 0</div>
-
-                                    <div id="statusBannerKlop" class="status-banner bg-success text-white">
-                                        <i class="fas fa-check-circle mr-1"></i> KAS KLOP / SESUAI (Rp 0)
-                                    </div>
-                                    <div id="statusBannerKurang" class="status-banner bg-danger text-white">
-                                        <i class="fas fa-exclamation-triangle mr-1"></i> SELISIH KURANG (Fisik &lt; Buku)
-                                    </div>
-                                    <div id="statusBannerLebih" class="status-banner bg-info text-white">
-                                        <i class="fas fa-info-circle mr-1"></i> SELISIH LEBIH (Fisik &gt; Buku)
-                                    </div>
-                                </div>
-
-                                <div class="form-group mt-3">
-                                    <label class="small font-weight-bold">Penjelasan Selisih (Jika Ada)</label>
-                                    <textarea name="keterangan_selisih" class="form-control" rows="2" placeholder="Jelaskan alasan jika terdapat selisih kurang atau lebih..."></textarea>
-                                </div>
-                            </div>
-                        </div>
-
                         <div class="card border-0 shadow-sm mb-4" style="border-radius:10px;">
                             <div class="card-header bg-white py-3 border-bottom">
                                 <h5 class="card-title font-weight-bold mb-0 text-dark">
@@ -399,6 +376,10 @@ $default_week = "Minggu ke-{$week_num} ({$month_name})";
                                 <div class="form-group">
                                     <label class="small font-weight-bold">Nama Saksi Pemeriksa</label>
                                     <input type="text" name="saksi_opname" class="form-control" placeholder="Nama saksi / staff lain">
+                                </div>
+                                <div class="form-group">
+                                    <label class="small font-weight-bold">Penjelasan Selisih / Catatan (Jika Ada)</label>
+                                    <textarea name="keterangan_selisih" class="form-control" rows="2" placeholder="Jelaskan alasan jika terdapat selisih atau catatan tambahan..."></textarea>
                                 </div>
                                 <div class="form-group mb-0">
                                     <label class="small font-weight-bold">Foto Fisik Uang / Berita Acara</label>
@@ -456,8 +437,25 @@ const ALL_MUTASI_UPLOADS = <?= json_encode(array_map(function($mu) {
         'is_bank'           => (int)$mu['is_bank'],
         'is_opnamed'        => !empty($mu['linked_id_opname']) ? 1 : 0,
         'linked_no_opname'  => (string)($mu['linked_no_opname'] ?? ''),
+        'id_budget'         => !empty($mu['id_budget']) ? (int)$mu['id_budget'] : 0,
+        'budget_name'       => (string)($mu['budget_name'] ?? ''),
+        'budget_alloc'      => (float)($mu['budget_total_allocation'] ?? 0),
     ];
 }, $mutasi_uploads), JSON_UNESCAPED_UNICODE) ?>;
+
+const ALL_BRANCH_BUDGETS = <?= json_encode(array_map(function($bb) {
+    return [
+        'id_budget'        => (int)$bb['id_budget'],
+        'budget_name'      => (string)$bb['budget_name'],
+        'period_month'     => (int)$bb['period_month'],
+        'period_year'      => (int)$bb['period_year'],
+        'tipe_anggaran'    => (string)($bb['tipe_anggaran'] ?? ''),
+        'total_allocation' => (float)$bb['total_allocation'],
+        'status'           => (string)$bb['status'],
+        'eff_cab'          => (int)$bb['eff_cab'],
+        'nama_cabang'      => (string)($bb['nama_cabang'] ?? ''),
+    ];
+}, $branch_budgets_raw), JSON_UNESCAPED_UNICODE) ?>;
 
 const HAS_GLOBAL_ACCESS = <?= $has_global ? 'true' : 'false' ?>;
 const DEFAULT_WEEK_LABEL = <?= json_encode($default_week) ?>;
@@ -579,6 +577,63 @@ function rebuildMutasiSelect(cabId, selectedUploadId) {
     return list;
 }
 
+function rebuildBudgetSelect(cabId, preferredBudgetId, refDateStr, badgeLabel) {
+    var bgtSel = document.getElementById('selectBudgetOpname');
+    var bgtBadge = document.getElementById('budgetAutoBadge');
+    var branchBudgets = cabId > 0 ? ALL_BRANCH_BUDGETS.filter(b => b.eff_cab === cabId) : ALL_BRANCH_BUDGETS.slice();
+    var list = branchBudgets.slice();
+
+    if (preferredBudgetId > 0 && !list.some(b => b.id_budget === preferredBudgetId)) {
+        var extra = ALL_BRANCH_BUDGETS.find(b => b.id_budget === preferredBudgetId);
+        if (extra) list.unshift(extra);
+    }
+
+    bgtSel.innerHTML = '';
+    var defOpt = document.createElement('option');
+    defOpt.value = '0';
+    defOpt.textContent = '-- Tidak tertaut ke Anggaran Bulanan --';
+    bgtSel.appendChild(defOpt);
+
+    list.forEach(function(bb) {
+        var o = document.createElement('option');
+        o.value = bb.id_budget;
+        var allocFmt = new Intl.NumberFormat('id-ID').format(Math.round(bb.total_allocation || 0));
+        o.textContent = bb.budget_name + (bb.tipe_anggaran ? ' (' + bb.tipe_anggaran + ')' : '') + ' — Rp ' + allocFmt + ' [' + bb.status + ']';
+        bgtSel.appendChild(o);
+    });
+
+    var chosenId = 0;
+    var chosenBadge = '';
+    if (preferredBudgetId > 0 && list.some(b => b.id_budget === preferredBudgetId)) {
+        chosenId = preferredBudgetId;
+        chosenBadge = badgeLabel || 'Otomatis dari Mutasi';
+    } else if (branchBudgets.length > 0) {
+        var refYr = 0, refMo = 0;
+        if (refDateStr && refDateStr.length >= 7) {
+            var parts = refDateStr.split('-');
+            refYr = parseInt(parts[0], 10) || 0;
+            refMo = parseInt(parts[1], 10) || 0;
+        }
+        var byPeriod = (refYr > 0 && refMo > 0)
+            ? branchBudgets.find(b => b.period_year === refYr && b.period_month === refMo)
+            : null;
+        var chosen = byPeriod || branchBudgets.find(b => b.status === 'Active') || branchBudgets[0];
+        if (chosen) {
+            chosenId = chosen.id_budget;
+            chosenBadge = byPeriod ? 'Otomatis Periode Cabang' : 'Otomatis Cabang';
+        }
+    }
+
+    bgtSel.value = chosenId > 0 ? String(chosenId) : '0';
+    if (chosenId > 0 && chosenBadge) {
+        bgtBadge.style.display = 'inline-block';
+        bgtBadge.className = 'badge badge-success';
+        bgtBadge.textContent = chosenBadge;
+    } else {
+        bgtBadge.style.display = 'none';
+    }
+}
+
 function findBestUploadForDate(uploads, tgl) {
     if (!uploads || uploads.length === 0) return null;
     var pending = uploads.filter(u => !u.is_opnamed);
@@ -688,6 +743,12 @@ function onCabangChange(resetToAuto) {
 
     rebuildMutasiSelect(cabId, selectedUploadId);
     var branchCoas = rebuildCoaSelect(cabId, bestUpload ? bestUpload.id_coa : 0);
+    rebuildBudgetSelect(
+        cabId,
+        bestUpload ? (bestUpload.id_budget || 0) : 0,
+        bestUpload ? bestUpload.periode_awal : tgl,
+        (bestUpload && bestUpload.id_budget) ? 'Otomatis dari Mutasi' : ''
+    );
 
     if (bestUpload) {
         var coaSel = document.getElementById('selectAkunKas');
@@ -715,6 +776,7 @@ function onCabangChange(resetToAuto) {
             setAutoAkunKasDisplay(false);
         }
         renderMutasiSectionUI(matchedUploads, null);
+        rebuildBudgetSelect(cabId, 0, document.getElementById('inputTanggalOpname').value || '', '');
         updatePhysicalCardMode();
         calculateDenominations();
     }
@@ -759,6 +821,7 @@ function onMutasiUploadChange() {
             setAutoAkunKasDisplay(false);
         }
         renderMutasiSectionUI(matchedUploads, null);
+        rebuildBudgetSelect(cabId, 0, document.getElementById('inputTanggalOpname').value || '', '');
         updatePhysicalCardMode();
         calculateDenominations();
         return;
@@ -789,6 +852,12 @@ function onMutasiUploadChange() {
     if (activeUpload && !periodeMingguEdited) {
         document.getElementById('inputPeriodeMinggu').value = 'Mutasi ' + activeUpload.per_lbl;
     }
+    rebuildBudgetSelect(
+        cabId,
+        activeUpload ? (activeUpload.id_budget || 0) : 0,
+        activeUpload ? activeUpload.periode_awal : (document.getElementById('inputTanggalOpname').value || ''),
+        (activeUpload && activeUpload.id_budget) ? 'Otomatis dari Mutasi' : ''
+    );
 
     renderMutasiSectionUI(matchedUploads, activeUpload);
     updatePhysicalCardMode();
@@ -852,36 +921,6 @@ function calculateDenominations() {
                 subEl.textContent = 'Rp ' + new Intl.NumberFormat('id-ID').format(sub);
             }
         });
-    }
-
-    const saldoBukuRaw = document.getElementById('saldoBuku').value.replace(/\./g, '');
-    const saldoBuku = parseFloat(saldoBukuRaw) || 0;
-    const selisih = totalFisik - saldoBuku;
-
-    document.getElementById('displayTotalFisik').textContent = 'Rp ' + new Intl.NumberFormat('id-ID').format(totalFisik);
-    document.getElementById('displayTotalBuku').textContent = 'Rp ' + new Intl.NumberFormat('id-ID').format(saldoBuku);
-
-    const selisihEl = document.getElementById('displaySelisih');
-    const bannerKlop = document.getElementById('statusBannerKlop');
-    const bannerKurang = document.getElementById('statusBannerKurang');
-    const bannerLebih = document.getElementById('statusBannerLebih');
-
-    bannerKlop.style.display = 'none';
-    bannerKurang.style.display = 'none';
-    bannerLebih.style.display = 'none';
-
-    if (Math.abs(selisih) < 0.01) {
-        selisihEl.textContent = 'Rp 0';
-        selisihEl.className = 'h3 font-weight-bold mt-1 text-success';
-        bannerKlop.style.display = 'block';
-    } else if (selisih < 0) {
-        selisihEl.textContent = '- Rp ' + new Intl.NumberFormat('id-ID').format(Math.abs(selisih));
-        selisihEl.className = 'h3 font-weight-bold mt-1 text-danger';
-        bannerKurang.style.display = 'block';
-    } else {
-        selisihEl.textContent = '+ Rp ' + new Intl.NumberFormat('id-ID').format(selisih);
-        selisihEl.className = 'h3 font-weight-bold mt-1 text-info';
-        bannerLebih.style.display = 'block';
     }
 }
 

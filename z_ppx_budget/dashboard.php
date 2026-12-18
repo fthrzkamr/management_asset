@@ -225,7 +225,7 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                     <div class="mb-1">
                                         <strong>Rp <?= number_format($budget['master_allocation'], 0, ',', '.') ?></strong>
                                         <?php if ($is_bertahap_card): ?>
-                                            <small class="d-block" style="opacity:.9;">Dana Cair (Bertahap) / Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                            <small class="d-block" style="opacity:.9;">Dana Cair (Bertahap) / Anggaran Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
                                         <?php endif; ?>
                                     </div>
                                     <small>Sisa: Rp <?= number_format($budget['total_remaining'], 0, ',', '.') ?></small>
@@ -262,7 +262,7 @@ $month_names = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                                         <h5 class="text-primary">
                                             Rp <?= number_format($budget['master_allocation'], 0, ',', '.') ?>
                                             <?php if ($is_bertahap_card): ?>
-                                                <small class="d-block text-muted font-weight-normal">dari Pagu Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
+                                                <small class="d-block text-muted font-weight-normal">dari Anggaran Rp <?= number_format($budget['total_allocation'], 0, ',', '.') ?></small>
                                             <?php endif; ?>
                                         </h5>
                                     </div>
