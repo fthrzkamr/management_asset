@@ -8,57 +8,79 @@ $auth->requirePermission('approval_budget_kacab', 'approve');
 
 $user_id_cabang = $_SESSION['id_cabang'] ?? ''; // id_cabang bisa berupa string (VARCHAR)
 $current_user_id = (int)($_SESSION['id_user'] ?? 0);
+$is_super_admin = $auth->isSuperAdmin();
 
-// Cari semua id_cabang yang routing Kacab-nya mengarah ke user ini
-// (via ppx_budget_routing_cabang override ATAU cabang sendiri)
-$routed_cabang = [$user_id_cabang]; // selalu include cabang sendiri
-$sq = mysqli_query($conn, 
-    "SELECT DISTINCT c.id_cabang 
-     FROM ppx_budget_routing_cabang c
-     JOIN ppx_budget_routing r ON c.id_routing_step = r.id
-     WHERE r.step_name = 'Kacab'
-       AND c.approver_id = $current_user_id
-       AND c.is_active = 1
-       AND c.skip_step = 0");
-if ($sq) {
-    while ($rc = mysqli_fetch_assoc($sq)) {
-        if (!in_array($rc['id_cabang'], $routed_cabang)) {
-            $routed_cabang[] = $rc['id_cabang'];
+if ($is_super_admin) {
+    // Super Admin melihat pengajuan Kacab dari seluruh cabang
+    $result_biasa = mysqli_query($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
+        mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
+        u.nama_user as creator_name, mc.nama_cabang as creator_cabang
+    FROM ppx_monthly_budget mb
+    LEFT JOIN user_dfm u ON mb.created_by = u.id_user
+    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+    WHERE mb.status = 'Kacab' AND (mb.budget_type = 'biasa' OR mb.budget_type IS NULL)
+    ORDER BY mb.created_at DESC");
+
+    $result_besar = mysqli_query($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
+        mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
+        u.nama_user as creator_name, mc.nama_cabang as creator_cabang
+    FROM ppx_monthly_budget mb
+    LEFT JOIN user_dfm u ON mb.created_by = u.id_user
+    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+    WHERE mb.status = 'Kacab' AND mb.budget_type = 'besar'
+    ORDER BY mb.created_at DESC");
+} else {
+    // Cari semua id_cabang yang routing Kacab-nya mengarah ke user ini
+    // (via ppx_budget_routing_cabang override ATAU cabang sendiri)
+    $routed_cabang = [$user_id_cabang]; // selalu include cabang sendiri
+    $sq = mysqli_query($conn, 
+        "SELECT DISTINCT c.id_cabang 
+         FROM ppx_budget_routing_cabang c
+         JOIN ppx_budget_routing r ON c.id_routing_step = r.id
+         WHERE r.step_name = 'Kacab'
+           AND c.approver_id = $current_user_id
+           AND c.is_active = 1
+           AND c.skip_step = 0");
+    if ($sq) {
+        while ($rc = mysqli_fetch_assoc($sq)) {
+            if (!in_array($rc['id_cabang'], $routed_cabang)) {
+                $routed_cabang[] = $rc['id_cabang'];
+            }
         }
     }
+    // Buat IN clause yang aman (semua string)
+    $placeholders = implode(',', array_fill(0, count($routed_cabang), '?'));
+    $types_biasa  = str_repeat('s', count($routed_cabang));
+    $types_besar  = str_repeat('s', count($routed_cabang));
+
+    // Anggaran BIASA — budget_type = 'biasa' (atau NULL untuk backward compat)
+    $stmt_biasa = mysqli_prepare($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
+        mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
+        u.nama_user as creator_name, mc.nama_cabang as creator_cabang
+    FROM ppx_monthly_budget mb
+    LEFT JOIN user_dfm u ON mb.created_by = u.id_user
+    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+    WHERE mb.status = 'Kacab' AND (mb.budget_type = 'biasa' OR mb.budget_type IS NULL)
+      AND u.id_cabang IN ($placeholders)
+    ORDER BY mb.created_at DESC");
+    mysqli_stmt_bind_param($stmt_biasa, $types_biasa, ...$routed_cabang);
+    mysqli_stmt_execute($stmt_biasa);
+    $result_biasa = mysqli_stmt_get_result($stmt_biasa);
+
+    // Anggaran BESAR — budget_type = 'besar'
+    $stmt_besar = mysqli_prepare($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
+        mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
+        u.nama_user as creator_name, mc.nama_cabang as creator_cabang
+    FROM ppx_monthly_budget mb
+    LEFT JOIN user_dfm u ON mb.created_by = u.id_user
+    LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
+    WHERE mb.status = 'Kacab' AND mb.budget_type = 'besar'
+      AND u.id_cabang IN ($placeholders)
+    ORDER BY mb.created_at DESC");
+    mysqli_stmt_bind_param($stmt_besar, $types_besar, ...$routed_cabang);
+    mysqli_stmt_execute($stmt_besar);
+    $result_besar = mysqli_stmt_get_result($stmt_besar);
 }
-// Buat IN clause yang aman (semua string)
-$placeholders = implode(',', array_fill(0, count($routed_cabang), '?'));
-$types_biasa  = str_repeat('s', count($routed_cabang));
-$types_besar  = str_repeat('s', count($routed_cabang));
-
-// Anggaran BIASA — budget_type = 'biasa' (atau NULL untuk backward compat)
-$stmt_biasa = mysqli_prepare($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
-    mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
-    u.nama_user as creator_name, mc.nama_cabang as creator_cabang
-FROM ppx_monthly_budget mb
-LEFT JOIN user_dfm u ON mb.created_by = u.id_user
-LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
-WHERE mb.status = 'Kacab' AND (mb.budget_type = 'biasa' OR mb.budget_type IS NULL)
-  AND u.id_cabang IN ($placeholders)
-ORDER BY mb.created_at DESC");
-mysqli_stmt_bind_param($stmt_biasa, $types_biasa, ...$routed_cabang);
-mysqli_stmt_execute($stmt_biasa);
-$result_biasa = mysqli_stmt_get_result($stmt_biasa);
-
-// Anggaran BESAR — budget_type = 'besar'
-$stmt_besar = mysqli_prepare($conn, "SELECT mb.id_budget, mb.period_year, mb.period_month,
-    mb.budget_name, mb.total_allocation, mb.status, mb.created_at,
-    u.nama_user as creator_name, mc.nama_cabang as creator_cabang
-FROM ppx_monthly_budget mb
-LEFT JOIN user_dfm u ON mb.created_by = u.id_user
-LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang
-WHERE mb.status = 'Kacab' AND mb.budget_type = 'besar'
-  AND u.id_cabang IN ($placeholders)
-ORDER BY mb.created_at DESC");
-mysqli_stmt_bind_param($stmt_besar, $types_besar, ...$routed_cabang);
-mysqli_stmt_execute($stmt_besar);
-$result_besar = mysqli_stmt_get_result($stmt_besar);
 
 $count_besar = mysqli_num_rows($result_besar);
 
@@ -141,7 +163,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni',
                                                 <td><?= $month_names[$row['period_month']] ?> <?= $row['period_year'] ?></td>
                                                 <td><?= htmlspecialchars($row['budget_name']) ?></td>
                                                 <td><strong>Rp <?= number_format($row['total_allocation'],0,',','.') ?></strong></td>
-                                                <td><?= htmlspecialchars($row['creator_name']) ?></td>
+                                                <td><?= htmlspecialchars($row['creator_name']) ?><?php if (!empty($row['creator_cabang'])): ?><br><small class="text-muted"><?= htmlspecialchars($row['creator_cabang']) ?></small><?php endif; ?></td>
                                                 <td><?= date('d/m/Y', strtotime($row['created_at'])) ?></td>
                                                 <td><span class="badge badge-warning badge-sm">Menunggu Kacab</span></td>
                                                 <td>
@@ -179,7 +201,7 @@ $month_names = ['','Januari','Februari','Maret','April','Mei','Juni',
                                                 <td><?= $month_names[$row['period_month']] ?> <?= $row['period_year'] ?></td>
                                                 <td><?= htmlspecialchars($row['budget_name']) ?></td>
                                                 <td><strong>Rp <?= number_format($row['total_allocation'],0,',','.') ?></strong></td>
-                                                <td><?= htmlspecialchars($row['creator_name']) ?></td>
+                                                <td><?= htmlspecialchars($row['creator_name']) ?><?php if (!empty($row['creator_cabang'])): ?><br><small class="text-muted"><?= htmlspecialchars($row['creator_cabang']) ?></small><?php endif; ?></td>
                                                 <td><?= date('d/m/Y', strtotime($row['created_at'])) ?></td>
                                                 <td><span class="badge badge-success badge-sm">Anggaran Besar</span></td>
                                                 <td>

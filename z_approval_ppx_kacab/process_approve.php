@@ -33,7 +33,7 @@ $user_result = mysqli_query($conn, $user_query);
 $user_data = mysqli_fetch_assoc($user_result);
 $user_cabang_nama = $user_data['nama_cabang'] ?? null;
 
-if (!$user_cabang_nama) {
+if (!$auth->isSuperAdmin() && !$user_cabang_nama) {
     $_SESSION['error'] = 'Data cabang user tidak ditemukan!';
     header("Location: dashboard.php");
     exit();

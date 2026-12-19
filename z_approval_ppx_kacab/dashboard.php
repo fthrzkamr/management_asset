@@ -32,7 +32,8 @@ if (!$auth->isLoggedIn()) {
 $auth->requirePermission('approval_ppx_kacab', 'approve');
 
 // Get user's cabang
-$user_id = $_SESSION['id_user'];
+$user_id = (int)$_SESSION['id_user'];
+$is_super_admin = $auth->isSuperAdmin();
 $user_query = "SELECT u.id_cabang, mc.nama_cabang 
                FROM user_dfm u 
                LEFT JOIN master_cabang mc ON u.id_cabang = mc.id_cabang 
@@ -42,13 +43,13 @@ $user_data = mysqli_fetch_assoc($user_result);
 $user_cabang_id = $user_data['id_cabang'] ?? null;
 $user_cabang_nama = $user_data['nama_cabang'] ?? null;
 
-if (empty($user_cabang_id) || empty($user_cabang_nama)) {
+if (!$is_super_admin && (empty($user_cabang_id) || empty($user_cabang_nama))) {
     $_SESSION['error'] = 'Data cabang tidak ditemukan!';
     header("Location: ../index.php");
     exit();
 }
 
-// Filter dinamis mengikuti ppx_approval_routing (default divisi 9) + cabang sesuai user
+// Filter dinamis mengikuti ppx_approval_routing (default divisi 9) + cabang sesuai user (kecuali Super Admin)
 $divisiKacabArr = [9];
 $q_rute_kacab = mysqli_query($conn, "SELECT DISTINCT divisi_id FROM ppx_approval_routing WHERE (initial_status = 'Kacab' OR final_status = 'Kacab') AND is_active = 1");
 if ($q_rute_kacab && mysqli_num_rows($q_rute_kacab) > 0) {
@@ -60,9 +61,11 @@ if ($q_rute_kacab && mysqli_num_rows($q_rute_kacab) > 0) {
     }
 }
 $in_divisi_kacab = implode(',', $divisiKacabArr);
+$cabangFilterSql = (!$is_super_admin && !empty($user_cabang_nama))
+    ? " AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'"
+    : "";
 $whereClause = "WHERE pr.status IN ('Kacab', 'Selesai') 
-                AND pr.divisi IN ($in_divisi_kacab) 
-                AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'";
+                AND pr.divisi IN ($in_divisi_kacab)" . $cabangFilterSql;
 
 $query = "SELECT 
     pr.no_ppx,
@@ -101,7 +104,7 @@ $stats_query = "SELECT
     COUNT(CASE WHEN status = 'Kacab' THEN 1 END) as pending_kacab,
     COUNT(CASE WHEN status = 'Selesai' THEN 1 END) as approved
 FROM ppx_request pr 
-WHERE pr.divisi IN ($in_divisi_kacab) AND pr.cabang = '" . mysqli_real_escape_string($conn, $user_cabang_nama) . "'";
+WHERE pr.divisi IN ($in_divisi_kacab)" . $cabangFilterSql;
 
 $stats_result = mysqli_query($conn, $stats_query);
 $stats = mysqli_fetch_assoc($stats_result);

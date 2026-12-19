@@ -56,8 +56,8 @@ $user_data = mysqli_fetch_assoc($user_result);
 $user_cabang_id = $user_data['id_cabang'] ?? null;
 $user_cabang_nama = $user_data['nama_cabang'] ?? null;
 
-// Validasi menggunakan nama cabang (field 'cabang' di ppx_request)
-if ($ppx_data['cabang'] != $user_cabang_nama) {
+// Validasi menggunakan nama cabang (field 'cabang' di ppx_request), kecuali Super Admin
+if (!$auth->isSuperAdmin() && $ppx_data['cabang'] != $user_cabang_nama) {
     $_SESSION['error'] = 'PPX ini bukan untuk cabang Anda!';
     header("Location: dashboard.php");
     exit();
